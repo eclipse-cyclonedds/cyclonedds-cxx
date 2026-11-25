@@ -59,6 +59,17 @@ module CDR_testing {
     sequence<long> l;
   };
 
+  struct bounded_sequence_struct {
+    sequence<long, 3> l;
+  };
+  struct unbounded_sequence_struct {
+    sequence<long> l;
+  };
+  @nested struct empty_struct { };
+  struct empty_sequence_struct {
+    sequence<empty_struct> l;
+  };
+
   struct recursive_node;
   @mutable struct recursive_node {
     @id(1) long value;

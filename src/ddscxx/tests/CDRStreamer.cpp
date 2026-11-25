@@ -71,6 +71,19 @@ static void verify_read_bound_exceeded(const bytes &in)
   ASSERT_NE(static_cast<uint64_t>(0), stream.status() & serialization_status::read_bound_exceeded);
 }
 
+template<typename T, typename S>
+static void verify_sequence_read_rejected(const bytes &in)
+{
+  bytes incopy(in);
+  T buffer;
+  S stream(endianness::big_endian);
+  stream.set_buffer(incopy.data(), incopy.size());
+  ASSERT_FALSE(read(stream, buffer, key_mode::not_key));
+  ASSERT_NE(static_cast<uint64_t>(0), stream.status() & serialization_status::read_bound_exceeded);
+  // the sequence length must be rejected before the elements are allocated
+  ASSERT_EQ(buffer.l().capacity(), 0u);
+}
+
 /*verifying streamer will not read/write beyond the end of the indicated buffer*/
 
 TEST_F(CDRStreamer, cdr_boundary)
@@ -354,6 +367,35 @@ TEST_F(CDRStreamer, cdr_sequence)
   readwrite_test(SSM, SSM, SSM_xcdr_v1_normal, SSM_xcdr_v1_key, xcdr_v1_stream);
   readwrite_test(SSM, SSM, SSM_xcdr_v2_normal, SSM_xcdr_v2_key, xcdr_v2_stream);
   read_test(SSM, SSM, SSM_xcdr_v2_normal_lc_not_4, SSM_xcdr_v2_key_lc_not_4, xcdr_v2_stream);
+}
+
+/*verifying sequence lengths read from the stream are checked before allocating the elements*/
+
+TEST_F(CDRStreamer, cdr_sequence_read_limits)
+{
+  bytes over_bound {
+      0x00, 0x00, 0x00, 0x04 /*bounded_sequence_struct.l.length, exceeds bound of 3*/,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04 /*bounded_sequence_struct.l.data*/
+      };
+  bytes beyond_data {
+      0x00, 0x10, 0x00, 0x00 /*l.length, exceeds the available data*/
+      };
+
+  verify_sequence_read_rejected<bounded_sequence_struct, xcdr_v1_stream>(over_bound);
+  verify_sequence_read_rejected<bounded_sequence_struct, xcdr_v2_stream>(over_bound);
+  verify_sequence_read_rejected<bounded_sequence_struct, xcdr_v1_stream>(beyond_data);
+  verify_sequence_read_rejected<unbounded_sequence_struct, xcdr_v1_stream>(beyond_data);
+  verify_sequence_read_rejected<unbounded_sequence_struct, xcdr_v2_stream>(beyond_data);
+
+  /*elements of an empty struct take up no space, so their number is not limited by the available data*/
+  bytes empty_elements {
+      0x00, 0x00, 0x00, 0x03 /*empty_sequence_struct.l.length*/
+      };
+  empty_sequence_struct ES;
+  xcdr_v1_stream str(endianness::big_endian);
+  str.set_buffer(empty_elements.data(), empty_elements.size());
+  ASSERT_TRUE(read(str, ES, key_mode::not_key));
+  ASSERT_EQ(ES.l().size(), 3u);
 }
 
 TEST_F(CDRStreamer, cdr_sequence_nested)

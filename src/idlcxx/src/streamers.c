@@ -458,6 +458,43 @@ unroll_sequence(const idl_pstate_t* pstate,
   const char* read_accessor,
   instance_location_t loc);
 
+static bool
+struct_has_keys(const idl_struct_t *str)
+{
+  for (const idl_member_t *mem = str->members; mem; mem = idl_next(mem)) {
+    if (mem->key.value)
+      return true;
+  }
+  return str->inherit_spec && struct_has_keys(str->inherit_spec->base);
+}
+
+/* Whether an instance of type_spec may take up no bytes at all in the
+   serialized data (including key-only serialization), i.e. it is a struct
+   without any (key) members that are guaranteed to be present and take up
+   at least one byte. */
+static bool
+may_be_empty_in_stream(const idl_type_spec_t *type_spec)
+{
+  type_spec = idl_strip(type_spec, IDL_STRIP_ALIASES | IDL_STRIP_ALIASES_ARRAY | IDL_STRIP_FORWARD);
+  if (type_spec == NULL)
+    return true;
+  if (!idl_is_struct(type_spec))
+    return false;
+
+  const idl_struct_t *str = (const idl_struct_t *)type_spec;
+  if (str->inherit_spec && !may_be_empty_in_stream(str->inherit_spec->base))
+    return false;
+  const bool keyed = struct_has_keys(str);
+  for (const idl_member_t *mem = str->members; mem; mem = idl_next(mem)) {
+    if ((!keyed || mem->key.value)
+     && !idl_is_optional((const idl_node_t *)mem)
+     && !idl_is_external((const idl_node_t *)mem)
+     && !may_be_empty_in_stream(mem->type_spec))
+      return false;
+  }
+  return true;
+}
+
 static idl_retcode_t
 sequence_writes(const idl_pstate_t* pstate,
   struct streams* streams,
@@ -549,6 +586,11 @@ unroll_sequence(const idl_pstate_t* pstate,
   static const char* fmt2 =
     "      if (!{T}(streamer, se_%1$u))\n"
     "        return false;\n";
+  /* every element takes at least one byte, so a length exceeding the remaining
+     data is invalid and must be rejected before allocating the elements */
+  static const char* available_check =
+    "      if (!streamer.bytes_available(se_%1$u))\n"
+    "        return false;\n";
   static const char* rfmt =
     "      %1$s.resize(se_%2$u);\n";
   static const char* mfmt =
@@ -562,8 +604,10 @@ unroll_sequence(const idl_pstate_t* pstate,
   if (multi_putf(streams, READ, fmt1, depth, read_accessor)
    || multi_putf(streams, (WRITE | MOVE), fmt1, depth, accessor)
    || multi_putf(streams, MAX, mfmt, depth, maximum)
-   || (maximum && multi_putf(streams, NOMAX, length_check, depth, maximum))
+   || (maximum && multi_putf(streams, (WRITE | MOVE), length_check, depth, maximum))
    || multi_putf(streams, ALL, fmt2, depth)
+   || (maximum && multi_putf(streams, READ, length_check, depth, maximum))
+   || (!may_be_empty_in_stream(seq->type_spec) && multi_putf(streams, READ, available_check, depth))
    || multi_putf(streams, READ, rfmt, read_accessor, depth))
     return IDL_RETCODE_NO_MEMORY;
 
