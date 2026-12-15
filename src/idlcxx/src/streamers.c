@@ -1256,15 +1256,30 @@ print_constructed_type_open(struct streams *streams, const idl_node_t *node)
   return IDL_RETCODE_OK;
 }
 
+/* Whether a struct or any of its bases has members, i.e. whether the generated
+   member switch has any case labels. */
+static bool
+struct_has_members(const idl_struct_t *str)
+{
+  for (; str; str = str->inherit_spec ? (const idl_struct_t *)str->inherit_spec->base : NULL) {
+    if (str->members)
+      return true;
+  }
+  return false;
+}
+
 static idl_retcode_t
-print_switchbox_open(struct streams *streams)
+print_switchbox_open(struct streams *streams, bool has_members)
 {
   static const char *fmt =
     "  auto prop = streamer.first_entity(props);\n"
-    "  while (prop) {\n"
+    "  while (prop) {\n";
+  /* an empty switch statement is a warning (C4060) with MSVC */
+  static const char *sfmt =
     "    switch (prop->m_id) {\n";
 
-  if (multi_putf(streams, ALL, fmt))
+  if (multi_putf(streams, ALL, fmt)
+   || (has_members && multi_putf(streams, ALL, sfmt)))
     return IDL_RETCODE_NO_MEMORY;
 
   return IDL_RETCODE_OK;
@@ -1310,14 +1325,16 @@ print_constructed_type_close(
 }
 
 static idl_retcode_t
-print_switchbox_close(struct streams *streams)
+print_switchbox_close(struct streams *streams, bool has_members)
 {
+  static const char *sfmt =
+    "    }\n";
   static const char *fmt =
-    "    }\n"
     "    prop = streamer.next_entity(prop);\n"
     "  }\n";
 
-  if (multi_putf(streams, ALL, fmt))
+  if ((has_members && multi_putf(streams, ALL, sfmt))
+   || multi_putf(streams, ALL, fmt))
     return IDL_RETCODE_NO_MEMORY;
 
   return IDL_RETCODE_OK;
@@ -1400,7 +1417,7 @@ process_struct(
     return IDL_RETCODE_NO_MEMORY;
 
   if (revisit) {
-    if (print_switchbox_close(user_data)
+    if (print_switchbox_close(user_data, struct_has_members(node))
      || print_constructed_type_close(user_data, node)
      || (!is_nested(node) && print_entry_point_functions(streams, fullname)))
       return IDL_RETCODE_NO_MEMORY;
@@ -1410,7 +1427,7 @@ process_struct(
 
     idl_retcode_t ret = IDL_RETCODE_OK;
     if ((ret = print_constructed_type_open(user_data, node))
-     || (ret = print_switchbox_open(user_data))
+     || (ret = print_switchbox_open(user_data, struct_has_members(node)))
      || (ret = process_struct_contents(pstate, revisit, path, node, streams)))
       return ret;
 
