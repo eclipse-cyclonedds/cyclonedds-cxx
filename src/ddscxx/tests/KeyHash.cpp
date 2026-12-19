@@ -455,3 +455,108 @@ TEST_F(KeyHash, wire_keyhash_raw_loan)
   ddsrt_atomic_st32(&st.flags_refc, 0);
   ddsi_sertype_fini(&st);
 }
+
+// Two different keys whose MD5 hashes are identical (Wang et al. collision
+// pair). The serialized key is the raw 128 octets, so the keyhashes collide.
+// They must still be treated as different instances (issue #496).
+static void md5_collision_samples(KeyAuditOctetArray128& sa, KeyAuditOctetArray128& sb)
+{
+  static const unsigned char a[128] = {
+    0xd1,0x31,0xdd,0x02,0xc5,0xe6,0xee,0xc4,0x69,0x3d,0x9a,0x06,0x98,0xaf,0xf9,0x5c,
+    0x2f,0xca,0xb5,0x87,0x12,0x46,0x7e,0xab,0x40,0x04,0x58,0x3e,0xb8,0xfb,0x7f,0x89,
+    0x55,0xad,0x34,0x06,0x09,0xf4,0xb3,0x02,0x83,0xe4,0x88,0x83,0x25,0x71,0x41,0x5a,
+    0x08,0x51,0x25,0xe8,0xf7,0xcd,0xc9,0x9f,0xd9,0x1d,0xbd,0xf2,0x80,0x37,0x3c,0x5b,
+    0xd8,0x82,0x3e,0x31,0x56,0x34,0x8f,0x5b,0xae,0x6d,0xac,0xd4,0x36,0xc9,0x19,0xc6,
+    0xdd,0x53,0xe2,0xb4,0x87,0xda,0x03,0xfd,0x02,0x39,0x63,0x06,0xd2,0x48,0xcd,0xa0,
+    0xe9,0x9f,0x33,0x42,0x0f,0x57,0x7e,0xe8,0xce,0x54,0xb6,0x70,0x80,0xa8,0x0d,0x1e,
+    0xc6,0x98,0x21,0xbc,0xb6,0xa8,0x83,0x93,0x96,0xf9,0x65,0x2b,0x6f,0xf7,0x2a,0x70};
+  unsigned char b[128];
+  memcpy(b, a, sizeof(b));
+  b[19] = 0x07; b[45] = 0xf1; b[59] = 0x72; b[83] = 0x34; b[109] = 0x28; b[123] = 0xab;
+
+  std::copy(std::begin(a), std::end(a), sa.value().begin());
+  std::copy(std::begin(b), std::end(b), sb.value().begin());
+}
+
+TEST_F(KeyHash, md5_collision_distinct_instances)
+{
+  KeyAuditOctetArray128 sa, sb;
+  md5_collision_samples(sa, sb);
+  ASSERT_NE(sa.value(), sb.value());
+
+  ddscxx_sertype<KeyAuditOctetArray128, basic_cdr_stream> st;
+  for (auto kind : {SDK_DATA, SDK_KEY}) {
+    auto da = serdata_from_sample<KeyAuditOctetArray128, basic_cdr_stream>(&st, kind, &sa);
+    auto db = serdata_from_sample<KeyAuditOctetArray128, basic_cdr_stream>(&st, kind, &sb);
+    ASSERT_NE(da, nullptr);
+    ASSERT_NE(db, nullptr);
+    // Precondition: the keyhashes really collide.
+    EXPECT_EQ(0, memcmp(static_cast<ddscxx_serdata<KeyAuditOctetArray128>*>(da)->key().value,
+                        static_cast<ddscxx_serdata<KeyAuditOctetArray128>*>(db)->key().value, 16));
+    EXPECT_FALSE(serdata_eqkey<KeyAuditOctetArray128>(da, db));
+    EXPECT_FALSE(serdata_eqkey<KeyAuditOctetArray128>(db, da));
+    EXPECT_TRUE(serdata_eqkey<KeyAuditOctetArray128>(da, da));
+
+    // A copy received from the wire must still match its original.
+    auto typed_a = static_cast<ddscxx_serdata<KeyAuditOctetArray128>*>(da);
+    ddsrt_iovec_t iov{};
+    iov.iov_base = typed_a->data();
+    iov.iov_len = static_cast<decltype(iov.iov_len)>(typed_a->size());
+    auto ra = serdata_from_ser_iov<KeyAuditOctetArray128>(&st, kind, 1, &iov, typed_a->size());
+    ASSERT_NE(ra, nullptr);
+    EXPECT_TRUE(serdata_eqkey<KeyAuditOctetArray128>(da, ra));
+    EXPECT_FALSE(serdata_eqkey<KeyAuditOctetArray128>(db, ra));
+
+    ddsi_serdata_unref(ra);
+    ddsi_serdata_unref(da);
+    ddsi_serdata_unref(db);
+  }
+  ddsrt_atomic_st32(&st.flags_refc, 0);
+  ddsi_sertype_fini(&st);
+}
+
+// End-to-end variant of issue #496: writing both colliding keys must result in
+// two distinct instances, both at the writer and at the reader.
+TEST_F(KeyHash, md5_collision_distinct_instances_pubsub)
+{
+  KeyAuditOctetArray128 sa, sb;
+  md5_collision_samples(sa, sb);
+
+  dds::domain::DomainParticipant participant(org::eclipse::cyclonedds::domain::default_id());
+  dds::topic::Topic<KeyAuditOctetArray128> topic(participant, "md5_collision_distinct_instances");
+  dds::pub::Publisher publisher(participant);
+  dds::sub::Subscriber subscriber(participant);
+  dds::sub::qos::DataReaderQos rqos = subscriber.default_datareader_qos()
+    << dds::core::policy::Reliability::Reliable()
+    << dds::core::policy::History::KeepAll();
+  dds::sub::DataReader<KeyAuditOctetArray128> reader(subscriber, topic, rqos);
+  dds::pub::DataWriter<KeyAuditOctetArray128> writer(publisher, topic);
+
+  const auto ha = writer.register_instance(sa);
+  const auto hb = writer.register_instance(sb);
+  EXPECT_NE(ha, hb);
+  EXPECT_EQ(writer.lookup_instance(sa), ha);
+  EXPECT_EQ(writer.lookup_instance(sb), hb);
+
+  writer.write(sa);
+  writer.write(sb);
+
+  std::vector<KeyAuditOctetArray128> received;
+  std::vector<dds::core::InstanceHandle> handles;
+  for (int i = 0; i < 500 && received.size() < 2; i++) {
+    auto samples = reader.take();
+    for (const auto& smp : samples) {
+      if (smp.info().valid()) {
+        received.push_back(smp.data());
+        handles.push_back(smp.info().instance_handle());
+      }
+    }
+    if (received.size() < 2)
+      dds_sleepfor(DDS_MSECS(10));
+  }
+  ASSERT_EQ(received.size(), 2u);
+  EXPECT_NE(handles[0], handles[1]);
+  EXPECT_EQ(received[0].value(), sa.value());
+  EXPECT_EQ(received[1].value(), sb.value());
+  EXPECT_NE(reader.lookup_instance(sa), reader.lookup_instance(sb));
+}
