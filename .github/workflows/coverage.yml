@@ -1,0 +1,116 @@
+#
+# Copyright(c) 2026 ZettaScale Technology and others
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License v. 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+# v. 1.0 which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+#
+
+name: generate coverage reports
+
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+    branches: ["master"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_TYPE: Debug
+  DEPS_PREFIX: ${{ github.workspace }}/deps/install
+  CYCLONEDDS_URI: '<CycloneDDS><Domain><Internal><EnableExpensiveChecks>rhc,whc</EnableExpensiveChecks><LivelinessMonitoring>true</LivelinessMonitoring></Internal><Tracing><Verbosity>config</Verbosity><OutputFile>stderr</OutputFile></Tracing></Domain></CycloneDDS>'
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          pipx install gcovr
+
+      # Google Test 1.12.1 is the version the Azure pipelines build against.
+      - name: build googletest
+        run: |
+          git clone --depth 1 --branch release-1.12.1 https://github.com/google/googletest.git deps/googletest
+          cmake -S deps/googletest -B deps/googletest/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX" \
+            -DBUILD_SHARED_LIBS=on
+          cmake --build deps/googletest/build --target install
+
+      # Cyclone DDS (C) itself is not instrumented: only the C++ binding is measured.
+      - name: build cyclonedds
+        run: |
+          git clone --depth 1 --branch master https://github.com/eclipse-cyclonedds/cyclonedds.git deps/cyclonedds
+          cmake -S deps/cyclonedds -B deps/cyclonedds/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
+            -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX" \
+            -DENABLE_TYPELIB=on \
+            -DENABLE_TOPIC_DISCOVERY=on \
+            -DENABLE_SSL=off \
+            -DENABLE_SECURITY=off
+          cmake --build deps/cyclonedds/build --target install
+
+      # Instrument every target (libraries, generated code and tests) rather
+      # than using ENABLE_COVERAGE, which only instruments the two libraries
+      # and therefore misses the header templates instantiated in the tests.
+      - name: build cyclonedds-cxx with coverage instrumentation
+        run: |
+          COVERAGE_FLAGS="--coverage -fprofile-update=atomic"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
+            -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+            -DCMAKE_C_FLAGS="$COVERAGE_FLAGS" \
+            -DCMAKE_CXX_FLAGS="$COVERAGE_FLAGS" \
+            -DCMAKE_EXE_LINKER_FLAGS="--coverage" \
+            -DCMAKE_SHARED_LINKER_FLAGS="--coverage" \
+            -DBUILD_TESTING=on \
+            -DBUILD_EXAMPLES=on \
+            -DENABLE_TYPELIB=on \
+            -DENABLE_TOPIC_DISCOVERY=on
+          cmake --build build
+
+      - name: run tests
+        working-directory: build
+        run: ctest --output-on-failure --timeout 600
+
+      - name: generate coverage report (with branch coverage)
+        if: ${{ !cancelled() }}
+        run: |
+          gcovr --root . build \
+            --filter 'src/' \
+            --exclude 'src/.*/tests/' \
+            --exclude-throw-branches \
+            --exclude-unreachable-branches \
+            --merge-mode-functions=separate \
+            --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+            --gcov-ignore-errors=no_working_dir_found \
+            -j "$(nproc)" \
+            --print-summary \
+            --cobertura coverage.xml
+
+      - name: upload coverage to codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
+        with:
+          use_oidc: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          files: coverage.xml
+          disable_search: true
+          fail_ci_if_error: true
