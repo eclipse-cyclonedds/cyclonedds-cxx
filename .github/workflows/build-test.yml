@@ -144,11 +144,11 @@ jobs:
             sanitizer: address,undefined
             cc: clang
             cxx: clang++
-          - name: 'Win 2022 + VS 2022 (Deb, x86_64)'
+          - name: 'Win Server 2022 + VS 2022 (Deb, x86_64)'
             image: windows-2022
             analyzer: 'on'
             generator: 'Visual Studio 17 2022'
-          - name: 'Win 2022 + VS 2022 (Rel, x86_64)'
+          - name: 'Win Server 2022 + VS 2022 (Rel, x86_64)'
             image: windows-2022
             build_type: Release
             generator: 'Visual Studio 17 2022'
@@ -156,7 +156,7 @@ jobs:
             image: windows-11-arm
             build_type: Release
             generator: 'Visual Studio 18 2026'
-          - name: 'Win 2022 + MinGW GCC 14 (Rel, x86_64)'
+          - name: 'Win Server 2022 + MinGW GCC 14 (Rel, x86_64)'
             image: windows-2022
             build_type: Release
             generator: 'MinGW Makefiles'
@@ -204,7 +204,7 @@ jobs:
               -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc
               -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++
           # The variant with POSIX threads, as used by MinGW on Windows
-          - name: 'Windows MinGW (Rel, x86_64)'
+          - name: 'Win + MinGW GCC 13 (Rel, x86_64)'
             image: ubuntu-24.04
             packages: g++-mingw-w64-x86-64-posix
             cmake_args: >-
