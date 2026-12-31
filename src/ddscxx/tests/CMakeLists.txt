@@ -209,6 +209,11 @@ if(ENABLE_ICEORYX)
   get_target_property(gmock_main_lib GTest::GMockMain IMPORTED_LOCATION)
 endif()
 
+# The runtime libraries of MinGW are located next to the compiler
+if(MINGW)
+  set(mingw_runtime "${CMAKE_CXX_COMPILER}")
+endif()
+
 # Ignore false positives due to gtest not being compiled with asan
 if(SANITIZER MATCHES "address")
   foreach(test ${tests})
@@ -216,7 +221,7 @@ if(SANITIZER MATCHES "address")
   endforeach()
 endif()
 
-foreach(lib ${cyclonedds_lib} ${gtest_lib} ${gtest_main_lib} ${gmock_lib} ${gmock_main_lib})
+foreach(lib ${cyclonedds_lib} ${gtest_lib} ${gtest_main_lib} ${gmock_lib} ${gmock_main_lib} ${mingw_runtime})
   get_filename_component(libdir "${lib}" PATH)
   file(TO_NATIVE_PATH "${libdir}" libdir)
 
