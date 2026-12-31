@@ -37,6 +37,8 @@ dds::core::Time::Time()
 { }
 
 dds::core::Time::Time(int64_t s, uint32_t ns)
+    :  sec_(0L),
+       nsec_(0u)
 {
     /* Use setter functions to validate values. */
     this->sec(s);

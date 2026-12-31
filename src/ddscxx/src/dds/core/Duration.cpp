@@ -29,6 +29,8 @@ dds::core::Duration::Duration()
 { }
 
 dds::core::Duration::Duration(int32_t s, uint32_t ns)
+    :  sec_(0),
+       nsec_(0)
 {
     /* Use setter functions to validate values. */
     this->sec(s);
@@ -37,6 +39,8 @@ dds::core::Duration::Duration(int32_t s, uint32_t ns)
 
 #if __cplusplus >= 199711L
 dds::core::Duration::Duration(int64_t s, uint32_t ns)
+    :  sec_(0),
+       nsec_(0)
 {
     /* Use setter functions to validate values. */
     this->sec(s);
