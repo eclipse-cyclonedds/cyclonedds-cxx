@@ -104,6 +104,17 @@ jobs:
             sanitizer: address,undefined
             cc: clang-18
             cxx: clang++-18
+          - name: 'Ub 26.04 + GCC 15 (Deb, x86_64)'
+            image: ubuntu-26.04
+            sanitizer: address,undefined
+            cc: gcc-15
+            cxx: g++-15
+          - name: 'Ub 26.04 + Clang 22 (Rel, x86_64)'
+            image: ubuntu-26.04
+            build_type: Release
+            sanitizer: address,undefined
+            cc: clang-22
+            cxx: clang++-22
           # C++11 requires boost, installing boost on Windows takes forever, so use Linux
           # Google test requires C++14 at minimum, so we can't build tests ...
           - name: 'Ub 24.04 + Clang 18 (Deb, x86_64, C++11)'
@@ -141,6 +152,11 @@ jobs:
             image: windows-2022
             build_type: Release
             generator: 'Visual Studio 17 2022'
+          # No generator, so that CMake selects the Visual Studio of the image:
+          # its version changes without a change of the label
+          - name: 'Win 11 + VS (Rel, arm64)'
+            image: windows-11-arm
+            build_type: Release
           - name: 'Win 2022 + MinGW GCC 14 (Rel, x86_64)'
             image: windows-2022
             build_type: Release
