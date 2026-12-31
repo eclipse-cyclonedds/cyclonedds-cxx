@@ -1120,13 +1120,13 @@ emit_union(
     char *variant_type = NULL;
     /*suppress error C6263 (using _alloca in a loop, danger of stack overflow)
       other solutions will be more complex and error sensitive*/
-#ifdef _WIN32
+#ifdef _MSC_VER
 #pragma warning( push )
 #pragma warning( disable : 6263 )
 #endif
     if (IDL_PRINTA(&variant_type, get_cpp11_type, cases[j], gen) < 0)
       ret = IDL_RETCODE_NO_MEMORY;
-#ifdef _WIN32
+#ifdef _MSC_VER
 #pragma warning ( pop )
 #endif
     if (idl_fprintf(gen->header.handle, "%s%s", sep, variant_type) < 0)
