@@ -179,11 +179,9 @@ dds::core::Time& dds::core::Time::operator -=(const Duration& a_ti)
     }
     catch(std::exception& e)
     {
-        std::string message("dds::core::Time::operator -= IllegalOperationError");
-        message += " Arithmetic operation resulted in a out of bounds";
-        message += "\n";
-        message += e.what();
-        ISOCPP_THROW_EXCEPTION(ISOCPP_ERROR, message.c_str());
+        ISOCPP_THROW_EXCEPTION(ISOCPP_ERROR,
+            "dds::core::Time::operator -= IllegalOperationError"
+            " Arithmetic operation resulted in a out of bounds\n%s", e.what());
     }
     return *this;
 }
