@@ -15,7 +15,7 @@
 #ifndef CYCLONEDDS_CORE_POLICY_POLICY_DELEGATE_HPP_
 #define CYCLONEDDS_CORE_POLICY_POLICY_DELEGATE_HPP_
 
-#ifdef _WIN32
+#ifdef _MSC_VER
 #pragma warning( push )
 #pragma warning( disable : 4251 )
 #endif
