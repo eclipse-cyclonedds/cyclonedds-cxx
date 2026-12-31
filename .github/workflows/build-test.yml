@@ -111,6 +111,17 @@ jobs:
             cc: clang-18
             cxx: clang++-18
             legacy: 'on'
+          - name: 'Ub 24.04 + Clang 18 (Deb, arm64)'
+            image: ubuntu-24.04-arm
+            sanitizer: address,undefined
+            cc: clang-18
+            cxx: clang++-18
+          - name: 'Ub 24.04 + GCC 14 (Rel, arm64)'
+            image: ubuntu-24.04-arm
+            build_type: Release
+            sanitizer: address,undefined
+            cc: gcc-14
+            cxx: g++-14
           - name: 'macOS 15 + Clang (Deb, arm64)'
             image: macos-15
             sanitizer: address
@@ -163,6 +174,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: 'Linux (Rel, armv7)'
+            image: ubuntu-24.04
+            packages: g++-arm-linux-gnueabihf
+            cmake_args: >-
+              -DCMAKE_SYSTEM_NAME=Linux
+              -DCMAKE_SYSTEM_PROCESSOR=armv7l
+              -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc
+              -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++
           - name: 'Android (Rel, arm64)'
             image: ubuntu-24.04
             cmake_args: >-
@@ -175,6 +194,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Install cross compiler
+        if: matrix.packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.packages }}
       - name: Build Cyclone DDS
         run: |
           git clone --depth 1 --branch master https://github.com/eclipse-cyclonedds/cyclonedds.git
