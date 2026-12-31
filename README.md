@@ -13,7 +13,7 @@ tier-1 middleware for the Robot Operating System [ROS 2][6].
 [5]: https://github.com/EclipseFdn/iot.eclipse.org/issues/new?template=adopter_request.md
 [6]: https://index.ros.org/doc/ros2/
 
-[![Build Status](https://dev.azure.com/eclipse-cyclonedds/cyclonedds-cxx/_apis/build/status/Pull%20requests?branchName=master)](https://dev.azure.com/eclipse-cyclonedds/cyclonedds-cxx/_build/latest?definitionId=4&branchName=master)
+[![Build Status](https://github.com/eclipse-cyclonedds/cyclonedds-cxx/actions/workflows/build-test.yml/badge.svg?branch=master)](https://github.com/eclipse-cyclonedds/cyclonedds-cxx/actions/workflows/build-test.yml?query=branch%3Amaster)
 [![Coverity Status](https://scan.coverity.com/projects/21579/badge.svg)](https://scan.coverity.com/projects/eclipse-cyclonedds-cyclonedds-cxx)
 [![Code Coverage](https://codecov.io/gh/eclipse-cyclonedds/cyclonedds-cxx/graph/badge.svg)](https://codecov.io/github/eclipse-cyclonedds/cyclonedds-cxx)
 [![License](https://img.shields.io/badge/License-EPL%202.0-blue)](https://choosealicense.com/licenses/epl-2.0/)

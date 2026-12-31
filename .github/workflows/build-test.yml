@@ -1,0 +1,155 @@
+#
+# Copyright(c) 2021 to 2026 ZettaScale Technology and others
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License v. 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+# v. 1.0 which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+#
+
+name: Build and test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the previous run, builds of branches
+# always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build_and_test:
+    name: B&T ${{ matrix.name }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # The analyzer is not enabled for GCC, due to the sheer number of false
+        # positives
+        include:
+          - name: 'Ub 22.04 + Clang 13 (Rel, x86_64)'
+            image: ubuntu-22.04
+            build_type: Release
+            cc: clang-13
+            cxx: clang++-13
+          - name: 'Ub 22.04 + GCC 12 (Rel, x86_64)'
+            image: ubuntu-22.04
+            build_type: Release
+            cc: gcc-12
+            cxx: g++-12
+          - name: 'Ub 24.04 + GCC 12 (Deb, x86_64)'
+            image: ubuntu-24.04
+            sanitizer: address,undefined
+            cc: gcc-12
+            cxx: g++-12
+          - name: 'Ub 24.04 + GCC 12 (Deb, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            iceoryx: 'on'
+            sanitizer: address,undefined
+            cc: gcc-12
+            cxx: g++-12
+          - name: 'Ub 24.04 + GCC 12 (Deb, x86_64, no topic discovery)'
+            image: ubuntu-24.04
+            sanitizer: address
+            cc: gcc-12
+            cxx: g++-12
+            topic_discovery: 'off'
+          - name: 'Ub 24.04 + GCC 14 (Rel, x86_64)'
+            image: ubuntu-24.04
+            build_type: Release
+            sanitizer: address,undefined
+            cc: gcc-14
+            cxx: g++-14
+          - name: 'Ub 24.04 + GCC 14 (Rel, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            build_type: Release
+            iceoryx: 'on'
+            sanitizer: address,undefined
+            cc: gcc-14
+            cxx: g++-14
+          - name: 'Ub 24.04 + Clang 16 (Deb, x86_64)'
+            image: ubuntu-24.04
+            analyzer: 'on'
+            sanitizer: address
+            cc: clang-16
+            cxx: clang++-16
+          - name: 'Ub 24.04 + Clang 16 (Deb, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            iceoryx: 'on'
+            analyzer: 'on'
+            sanitizer: address,undefined
+            cc: clang-16
+            cxx: clang++-16
+          - name: 'Ub 24.04 + Clang 18 (Rel, x86_64)'
+            image: ubuntu-24.04
+            build_type: Release
+            sanitizer: address,undefined
+            cc: clang-18
+            cxx: clang++-18
+          - name: 'Ub 24.04 + Clang 18 (Rel, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            build_type: Release
+            iceoryx: 'on'
+            sanitizer: address,undefined
+            cc: clang-18
+            cxx: clang++-18
+          # C++11 requires boost, installing boost on Windows takes forever, so use Linux
+          # Google test requires C++14 at minimum, so we can't build tests ...
+          - name: 'Ub 24.04 + Clang 18 (Deb, x86_64, C++11)'
+            image: ubuntu-24.04
+            cc: clang-18
+            cxx: clang++-18
+            legacy: 'on'
+          - name: 'macOS 15 + Clang (Deb, arm64)'
+            image: macos-15
+            sanitizer: address
+            cc: clang
+            cxx: clang++
+          - name: 'macOS 15 + Clang (Rel, arm64)'
+            image: macos-15
+            build_type: Release
+            sanitizer: address,undefined
+            cc: clang
+            cxx: clang++
+          - name: 'Win 2022 + VS 2022 (Deb, x86_64)'
+            image: windows-2022
+            analyzer: 'on'
+            generator: 'Visual Studio 17 2022'
+          - name: 'Win 2022 + VS 2022 (Rel, x86_64)'
+            image: windows-2022
+            build_type: Release
+            generator: 'Visual Studio 17 2022'
+    env:
+      JOB_NAME: ${{ matrix.name }}
+      BUILD_TYPE: ${{ matrix.build_type || 'Debug' }}
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      GENERATOR: ${{ matrix.generator }}
+      SANITIZER: ${{ matrix.sanitizer }}
+      ANALYZER: ${{ matrix.analyzer }}
+      TOPIC_DISCOVERY: ${{ matrix.topic_discovery }}
+      ICEORYX: ${{ matrix.iceoryx }}
+      LEGACY: ${{ matrix.legacy }}
+      # Local Network Privacy in macOS 15 blocks the runner's processes from
+      # multicasting on the LAN interface, which breaks discovery in the tests;
+      # loopback is exempt, so run them over lo0
+      CYCLONEDDS_URI: >-
+        <CycloneDDS><Domain>${{ startsWith(matrix.image, 'macos')
+        && '<General><Interfaces><NetworkInterface name="lo0" multicast="true"/></Interfaces></General>'
+        || '' }}<Internal><EnableExpensiveChecks>rhc,whc</EnableExpensiveChecks><LivelinessMonitoring>true</LivelinessMonitoring></Internal><Tracing><Verbosity>config</Verbosity><OutputFile>stderr</OutputFile></Tracing></Domain></CycloneDDS>
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Build and test
+        uses: ./.github/actions/cyclonedds-cxx-build-test
