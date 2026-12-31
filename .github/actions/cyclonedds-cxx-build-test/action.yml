@@ -53,7 +53,11 @@ runs:
       if: runner.os == 'Windows'
       shell: bash
       run: |
-        echo "BUILD_TOOL_OPTIONS=-nologo -verbosity:minimal -maxcpucount:4 -p:CL_MPCount=4" >> "$GITHUB_ENV"
+        if [[ "${GENERATOR}" == "Visual Studio"* ]] ; then
+          echo "BUILD_TOOL_OPTIONS=-nologo -verbosity:minimal -maxcpucount:4 -p:CL_MPCount=4" >> "$GITHUB_ENV"
+        else
+          echo "BUILD_TOOL_OPTIONS=-j 4" >> "$GITHUB_ENV"
+        fi
 
     # Google Test doesn't seem to be available in Chocolatey and
     # "apt install googletest" doesn't seem to do the trick on Linux
