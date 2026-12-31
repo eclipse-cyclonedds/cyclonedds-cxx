@@ -98,8 +98,8 @@ endif()
 add_executable(ddscxx_tests ${sources})
 
 # Disable the static analyzer in GCC to avoid crashing the GNU C++ compiler
-# on Azure Pipelines
-if(DEFINED ENV{SYSTEM_TEAMFOUNDATIONSERVERURI})
+# on GitHub Actions
+if(DEFINED ENV{GITHUB_ACTIONS})
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND ANALYZER STREQUAL "on")
     target_compile_options(ddscxx_tests PRIVATE -fno-analyzer)
   endif()
