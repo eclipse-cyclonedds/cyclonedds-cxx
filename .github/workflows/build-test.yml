@@ -152,11 +152,10 @@ jobs:
             image: windows-2022
             build_type: Release
             generator: 'Visual Studio 17 2022'
-          # No generator, so that CMake selects the Visual Studio of the image:
-          # its version changes without a change of the label
-          - name: 'Win 11 + VS (Rel, arm64)'
+          - name: 'Win 11 + VS 2026 (Rel, arm64)'
             image: windows-11-arm
             build_type: Release
+            generator: 'Visual Studio 18 2026'
           - name: 'Win 2022 + MinGW GCC 14 (Rel, x86_64)'
             image: windows-2022
             build_type: Release

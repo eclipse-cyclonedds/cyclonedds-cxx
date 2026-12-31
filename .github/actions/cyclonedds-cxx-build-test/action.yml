@@ -53,8 +53,7 @@ runs:
       if: runner.os == 'Windows'
       shell: bash
       run: |
-        # Without generator, CMake uses Visual Studio
-        if [[ "${GENERATOR:-Visual Studio}" == "Visual Studio"* ]] ; then
+        if [[ "${GENERATOR}" == "Visual Studio"* ]] ; then
           echo "BUILD_TOOL_OPTIONS=-nologo -verbosity:minimal -maxcpucount:4 -p:CL_MPCount=4" >> "$GITHUB_ENV"
         else
           echo "BUILD_TOOL_OPTIONS=-j 4" >> "$GITHUB_ENV"
