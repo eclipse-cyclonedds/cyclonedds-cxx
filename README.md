@@ -47,6 +47,8 @@ To obtain the C++ binding for Cyclone DDS, do
 Depending on whether you want to develop applications using the C++ binding
 for Cyclone DDS or contribute to it you can follow different procedures.
 
+For FreeRTOS and Zephyr see [ports](ports/README.md).
+
 ### Build configuration
 
 There are some configuration options specified using CMake defines in addition to the standard options like `CMAKE_BUILD_TYPE`:
