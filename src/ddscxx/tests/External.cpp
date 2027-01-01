@@ -124,7 +124,7 @@ TEST(External, reading_writing)
   //attempt to write with external fields not set
   EXPECT_THROW(writer.write(msg);, dds::core::InvalidArgumentError);
 
-  msg.external_long(new int(123456));
+  msg.external_long(new int32_t(123456));
   msg.external_string(std::make_shared<std::string>("i am external string"));
   auto ptr = std::make_shared<std::vector<double> >(std::vector<double>({123.456,234.567,345.678}));
   msg.external_sequence_double(ptr);
