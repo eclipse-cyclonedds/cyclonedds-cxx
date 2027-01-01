@@ -18,6 +18,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <type_traits>
+
 #include <dds/core/types.hpp>
 
 namespace dds
@@ -68,6 +70,15 @@ public:
     /** @copydoc dds::core::Duration::Duration(int32_t sec, uint32_t nanosec = 0) */
     explicit Duration(int64_t sec, uint32_t nanosec = 0);
 #endif
+    /**
+     * @copydoc dds::core::Duration::Duration(int32_t sec, uint32_t nanosec = 0)
+     *
+     * Only for platforms where int32_t is not an int but a long, e.g. ARM with
+     * newlib, where an int would otherwise be ambiguous.
+     */
+    template <typename T, typename std::enable_if<
+        std::is_same<T, int>::value && !std::is_same<int32_t, int>::value, bool>::type = true>
+    explicit Duration(T sec, uint32_t nanosec = 0) : Duration(static_cast<int32_t>(sec), nanosec) { }
 
 public:
     /**
