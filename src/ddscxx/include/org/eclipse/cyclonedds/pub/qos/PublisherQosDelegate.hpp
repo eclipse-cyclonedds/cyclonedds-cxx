@@ -17,6 +17,8 @@
 
 #include <dds/core/policy/CorePolicy.hpp>
 
+#include <ostream>
+
 struct _DDS_NamedPublisherQos;
 
 namespace org
@@ -62,6 +64,9 @@ private:
     dds::core::policy::GroupData       gdata_;
     dds::core::policy::EntityFactory   factory_policy_;
 };
+
+// Human readable output for logging and debugging, the format may change
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const PublisherQosDelegate& qos);
 
 
 

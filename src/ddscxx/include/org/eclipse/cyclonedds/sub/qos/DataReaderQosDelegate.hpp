@@ -18,6 +18,8 @@
 #include <dds/core/detail/conformance.hpp>
 #include <org/eclipse/cyclonedds/topic/qos/TopicQosDelegate.hpp>
 
+#include <ostream>
+
 struct _DDS_NamedDataReaderQos;
 
 namespace org
@@ -99,6 +101,9 @@ private:
     dds::core::policy::PSMXInstances           psmxinstances_;
     dds::core::policy::IgnoreLocal             ignorelocal_;
 };
+
+// Human readable output for logging and debugging, the format may change
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const DataReaderQosDelegate& qos);
 
 
 

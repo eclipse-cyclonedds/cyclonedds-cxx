@@ -18,6 +18,8 @@
 
 #include <dds/core/policy/CorePolicy.hpp>
 
+#include <ostream>
+
 struct _DDS_NamedSubscriberQos;
 
 namespace org
@@ -63,6 +65,9 @@ private:
     dds::core::policy::GroupData      group_data_;
     dds::core::policy::EntityFactory  entity_factory_;
 };
+
+// Human readable output for logging and debugging, the format may change
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const SubscriberQosDelegate& qos);
 
 
 

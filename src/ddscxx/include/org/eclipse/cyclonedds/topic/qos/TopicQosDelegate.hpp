@@ -18,6 +18,8 @@
 #include <dds/core/detail/conformance.hpp>
 #include <dds/core/policy/CorePolicy.hpp>
 
+#include <ostream>
+
 struct _DDS_NamedTopicQos;
 
 namespace org
@@ -93,6 +95,9 @@ private:
     dds::core::policy::TypeConsistencyEnforcement typeconsistencyenforcement_;
 #endif //  OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
 };
+
+// Human readable output for logging and debugging, the format may change
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const TopicQosDelegate& qos);
 
 
 

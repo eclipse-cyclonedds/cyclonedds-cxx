@@ -17,6 +17,8 @@
 
 #include <dds/core/policy/CorePolicy.hpp>
 
+#include <ostream>
+
 struct _DDS_NamedDomainParticipantQos;
 
 namespace org
@@ -64,6 +66,9 @@ private:
     dds::core::policy::EntityName     entity_name_;
     dds::core::policy::EntityFactory  entity_factory_;
 };
+
+// Human readable output for logging and debugging, the format may change
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const DomainParticipantQosDelegate& qos);
 
 
 

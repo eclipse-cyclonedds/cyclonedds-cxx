@@ -29,6 +29,7 @@
 #include <dds/dds.h>
 
 #include <map>
+#include <ostream>
 
 //==============================================================================
 /*
@@ -1327,6 +1328,47 @@ public:
 private:
     dds::core::StringSeq instances_;
 };
+
+//==============================================================================
+// Human readable output for logging and debugging, the format may change. These
+// are also used for the policies themselves, as those convert to their delegate.
+
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const DeadlineDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const DestinationOrderDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const DurabilityDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const EntityFactoryDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const GroupDataDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const HistoryDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const LatencyBudgetDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const LifespanDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const LivelinessDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const OwnershipDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const PartitionDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const PresentationDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const ReaderDataLifecycleDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const ReliabilityDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const ResourceLimitsDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const TimeBasedFilterDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const TopicDataDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const TransportPriorityDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const UserDataDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const PropertyDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const BinaryPropertyDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const EntityNameDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const WriterDataLifecycleDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const WriterBatchingDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const IgnoreLocalDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const PSMXInstancesDelegate& policy);
+#ifdef  OMG_DDS_PERSISTENCE_SUPPORT
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const DurabilityServiceDelegate& policy);
+#endif  // OMG_DDS_PERSISTENCE_SUPPORT
+#ifdef  OMG_DDS_OWNERSHIP_SUPPORT
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const OwnershipStrengthDelegate& policy);
+#endif  // OMG_DDS_OWNERSHIP_SUPPORT
+#ifdef  OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const DataRepresentationDelegate& policy);
+OMG_DDS_API std::ostream& operator <<(std::ostream& os, const TypeConsistencyEnforcementDelegate& policy);
+#endif  // OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
 
 }
 }
