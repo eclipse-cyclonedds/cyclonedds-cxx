@@ -19,6 +19,10 @@ module Keyhash_testing {
     @key sequence<uint32> values;
 };
 
+@final struct KeyAuditOctetArray128 {
+    @key octet value[128];
+};
+
 @final struct KeyAuditString16 {
     @key string<11> value;
 };

@@ -84,8 +84,11 @@ template<typename T, class S, key_mode K>
 bool get_serialized_size(const T& sample, size_t &sz);
 
 template<typename T, class S = basic_cdr_stream, bool PadMD5 = true>
-bool to_key(const T& tokey, ddsi_keyhash_t& hash, bool force_md5 = false)
+bool to_key(const T& tokey, ddsi_keyhash_t& hash, bool force_md5 = false,
+            std::vector<unsigned char>* key_bytes = nullptr)
 {
+  if (key_bytes)
+    key_bytes->clear();
   if (TopicTraits<T>::isKeyless())
   {
     memset(&(hash.value), 0x0, sizeof(hash.value));  //just set all key bytes to 0 as all instances have the same hash value, and hashing is pointless
@@ -132,7 +135,15 @@ bool to_key(const T& tokey, ddsi_keyhash_t& hash, bool force_md5 = false)
     // hashes cover only the serialized bytes, without the 16-byte key padding.
     if (!PadMD5 && hash_function == &org::eclipse::cyclonedds::topic::complex_key)
       buffer.resize(sz);
-    return (*hash_function)(buffer, hash);
+    const bool ok = (*hash_function)(buffer, hash);
+    // When the keyhash is an MD5 it no longer uniquely identifies the key, so
+    // hand back the serialized key to allow exact comparisons (issue #496).
+    if (key_bytes && hash_function == &org::eclipse::cyclonedds::topic::complex_key)
+    {
+      buffer.resize(sz);
+      *key_bytes = std::move(buffer);
+    }
+    return ok;
   }
 }
 
@@ -397,7 +408,11 @@ bool serdata_eqkey(const ddsi_serdata* a, const ddsi_serdata* b)
   auto s_a = static_cast<const ddscxx_serdata<T>*>(a);
   auto s_b = static_cast<const ddscxx_serdata<T>*>(b);
 
-  return 0 == memcmp(s_a->key().value, s_b->key().value, 16);
+  if (0 != memcmp(s_a->key().value, s_b->key().value, 16))
+    return false;
+  // Equal keyhashes are only conclusive if they hold the key itself; an MD5
+  // may collide for different keys, so then compare the serialized keys.
+  return s_a->key_bytes() == s_b->key_bytes();
 }
 
 template <typename T>
@@ -420,7 +435,7 @@ ddsi_serdata *serdata_from_ser(
 
   if (d->getT())
   {
-    d->key_md5_hashed() = to_key(*d->getT(), d->key());
+    d->update_key(*d->getT());
     d->populate_hash();
   }
   else
@@ -456,7 +471,7 @@ ddsi_serdata *serdata_from_ser_iov(
 
   T* ptr = d->getT();
   if (ptr) {
-    d->key_md5_hashed() = to_key(*ptr, d->key());
+    d->update_key(*ptr);
     d->populate_hash();
   } else {
     delete d;
@@ -500,7 +515,7 @@ ddsi_serdata *serdata_from_sample(
   if (!serialize_into<T,S>(d->data(), sz, msg, k ? key_mode::unsorted : key_mode::not_key))
     goto failure;
 
-  d->key_md5_hashed() = to_key(msg, d->key());
+  d->update_key(msg);
   d->setT(&msg);
   d->populate_hash();
   return d;
@@ -583,7 +598,7 @@ ddsi_serdata *serdata_to_untyped(const ddsi_serdata* dcmn)
   if (!serialize_into<T,S>(d1->data(), sz, *t, key_mode::unsorted))
     goto failure;
 
-  d1->key_md5_hashed() = to_key(*t, d1->key());
+  d1->update_key(*t);
   d1->hash = d->hash;
 
   return d1;
@@ -691,7 +706,7 @@ struct ddsi_serdata* serdata_from_loaned_sample (
     if (d->loan->sample_ptr != sample) {
       memcpy (d->loan->sample_ptr, sample, d->loan->metadata->sample_size);
     }
-    d->key_md5_hashed() = to_key(*sample_in, d->key());
+    d->update_key(*sample_in);
     d->populate_hash(*sample_in);
   }
   else
@@ -760,7 +775,7 @@ struct ddsi_serdata* serdata_from_psmx (
   }
 
 
-  d->key_md5_hashed() = to_key(*(d->getT()), d->key());
+  d->update_key(*(d->getT()));
   d->populate_hash();
   d->statusinfo = md->statusinfo;
   d->timestamp.v = md->timestamp;
@@ -797,6 +812,7 @@ class ddscxx_serdata : public ddsi_serdata {
   size_t m_size{ 0 };
   std::unique_ptr<unsigned char[]> m_data{ nullptr };
   ddsi_keyhash_t m_key;
+  std::vector<unsigned char> m_key_bytes;  // serialized key, only kept if m_key is an MD5
   bool m_key_md5_hashed = false;
   std::atomic<T *> m_t;  //use a recursive mutex and do all modifications inside it?
 
@@ -811,6 +827,8 @@ public:
   const ddsi_keyhash_t& key() const { return m_key; }
   bool& key_md5_hashed() { return m_key_md5_hashed; }
   const bool& key_md5_hashed() const { return m_key_md5_hashed; }
+  const std::vector<unsigned char>& key_bytes() const { return m_key_bytes; }
+  bool update_key(const T& sample) { return m_key_md5_hashed = to_key(sample, m_key, false, &m_key_bytes); }
   void populate_hash(const T & sample);
   void populate_hash();
   T* setT(const T* toset);
@@ -864,7 +882,7 @@ void ddscxx_serdata<T>::populate_hash(const T & sample)
   if (hash_populated)
     return;
 
-  key_md5_hashed() = to_key(sample, key());
+  update_key(sample);
   if (!key_md5_hashed())
   {
     ddsi_keyhash_t buf;
