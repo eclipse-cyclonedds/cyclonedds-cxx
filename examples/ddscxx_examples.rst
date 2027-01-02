@@ -19,5 +19,6 @@ Examples
    helloworld/readme
    throughput/readme
    roundtrip/readme
+   atc/readme
 
 
