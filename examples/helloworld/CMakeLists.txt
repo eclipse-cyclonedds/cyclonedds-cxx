@@ -28,8 +28,8 @@ target_link_libraries(ddscxxHelloworldPublisher CycloneDDS-CXX::ddscxx helloworl
 target_link_libraries(ddscxxHelloworldSubscriber CycloneDDS-CXX::ddscxx helloworlddata)
 
 # Disable the static analyzer in GCC to avoid crashing the GNU C++ compiler
-# on Azure Pipelines
-if(DEFINED ENV{SYSTEM_TEAMFOUNDATIONSERVERURI})
+# on GitHub Actions
+if(DEFINED ENV{GITHUB_ACTIONS})
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND ANALYZER STREQUAL "on")
     target_compile_options(ddscxxHelloworldPublisher PRIVATE -fno-analyzer)
     target_compile_options(ddscxxHelloworldSubscriber PRIVATE -fno-analyzer)

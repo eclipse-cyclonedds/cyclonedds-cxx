@@ -17,6 +17,7 @@
 #include <cstring>
 #include <vector>
 #include <atomic>
+#include <type_traits>
 
 #include "dds/ddsrt/md5.h"
 #include "dds/ddsc/dds_loaned_sample.h"
@@ -82,8 +83,8 @@ using org::eclipse::cyclonedds::topic::TopicTraits;
 template<typename T, class S, key_mode K>
 bool get_serialized_size(const T& sample, size_t &sz);
 
-template<typename T>
-bool to_key(const T& tokey, ddsi_keyhash_t& hash)
+template<typename T, class S = basic_cdr_stream, bool PadMD5 = true>
+bool to_key(const T& tokey, ddsi_keyhash_t& hash, bool force_md5 = false)
 {
   if (TopicTraits<T>::isKeyless())
   {
@@ -91,9 +92,9 @@ bool to_key(const T& tokey, ddsi_keyhash_t& hash)
     return true;
   } else
   {
-    basic_cdr_stream str(endianness::big_endian);
+    S str(endianness::big_endian);
     size_t sz = 0;
-    if (!get_serialized_size<T, basic_cdr_stream, key_mode::sorted>(tokey, sz)) {
+    if (!get_serialized_size<T, S, key_mode::sorted>(tokey, sz)) {
       assert(false);
       return false;
     }
@@ -126,7 +127,12 @@ bool to_key(const T& tokey, ddsi_keyhash_t& hash)
         fptr = &org::eclipse::cyclonedds::topic::complex_key;
       }
     }
-    return (*fptr)(buffer, hash);
+    const auto hash_function = force_md5 ? &org::eclipse::cyclonedds::topic::complex_key : fptr;
+    // Preserve the cached instance key's historical padding, but wire MD5
+    // hashes cover only the serialized bytes, without the 16-byte key padding.
+    if (!PadMD5 && hash_function == &org::eclipse::cyclonedds::topic::complex_key)
+      buffer.resize(sz);
+    return (*hash_function)(buffer, hash);
   }
 }
 
@@ -218,21 +224,7 @@ bool read_header(const void *buffer, encoding_version &ver, endianness &end)
       switch (hdr[0]) {
         case DDSI_RTPS_CDR_LE:
         case DDSI_RTPS_CDR_BE:
-        /** this can either mean:
-         *  - legacy cdr encoding
-         *  - PLAIN_CDR xcdr_v1 encoding (deprecated)
-         *  And this might cause issues, since these support different features, e.g.: if you have a final struct data type,
-         *  but it contains an appendable enumerator, or a member which is an appendable struct, this is encoded as PLAIN_CDR,
-         *  but if you try to deserialize this with a legacy (or basic_cdr_stream) deserializer, this may cause all sorts of
-         *  "interesting" errors. This is why it looks at the allowableEncodings() topic trait: this encodes which types of
-         *  encoding are supported for a datatype. If some properties requiring XTypes functionality are encountered (like
-         *  appendable/mutable types, optional members, etc.) the IDL_DATAREPRESENTATION_FLAG_XCDR1 flag is unset in the trait,
-         *  as the CycloneDDS serialization only wants to write xcdr_v2.
-         */
-          if (TopicTraits<T>::allowableEncodings() & DDS_DATA_REPRESENTATION_FLAG_XCDR1)
-            ver = encoding_version::basic_cdr;
-          else
-            ver = encoding_version::xcdr_v1;
+          ver = encoding_version::xcdr_v1;
           break;
         case DDSI_RTPS_CDR2_LE:
         case DDSI_RTPS_CDR2_BE:
@@ -301,10 +293,17 @@ bool get_serialized_fixed_size(const T& sample, size_t &sz)
   return true;
 }
 
+template<typename T, typename = void>
+struct constant_serialized_size_trait: std::false_type { };
+
+template<typename T>
+struct constant_serialized_size_trait<T, decltype(void(TopicTraits<T>::isConstantSerializedSize()))>
+  : std::integral_constant<bool, TopicTraits<T>::isConstantSerializedSize()> { };
+
 template<typename T, class S, key_mode K>
 bool get_serialized_size(const T& sample, size_t &sz)
 {
-  if (TopicTraits<T>::isSelfContained()) {
+  if (constant_serialized_size_trait<T>::value) {
     if (!get_serialized_fixed_size<T,S,K>(sample,sz))
       return false;
   } else {
@@ -379,9 +378,6 @@ bool deserialize_sample_from_buffer(void *buffer,
     return false;
 
   switch (ver) {
-    case encoding_version::basic_cdr:
-      return deserialize_sample_from_buffer_impl<T, basic_cdr_stream>(calc_offset(buffer, DDSI_RTPS_HEADER_SIZE), buf_sz - DDSI_RTPS_HEADER_SIZE, sample, data_kind, end);
-      break;
     case encoding_version::xcdr_v1:
       return deserialize_sample_from_buffer_impl<T, xcdr_v1_stream>(calc_offset(buffer, DDSI_RTPS_HEADER_SIZE), buf_sz - DDSI_RTPS_HEADER_SIZE, sample, data_kind, end);
       break;
@@ -645,24 +641,24 @@ size_t serdata_print(
   return copy_len;
 }
 
-template <typename T>
+template <typename T, class S = basic_cdr_stream>
 void serdata_get_keyhash(
   const ddsi_serdata* d, struct ddsi_keyhash* buf,
   bool force_md5)
 {
-  auto ptr = static_cast<const ddscxx_serdata<T>*>(d);
+  // The cached basic CDR key is used for representation-independent instance
+  // lookup. The wire key hash must use the writer's data representation.
+  auto ptr = const_cast<ddscxx_serdata<T>*>(static_cast<const ddscxx_serdata<T>*>(d));
   assert(buf);
-  if (force_md5 && !ptr->key_md5_hashed())
-  {
-    ddsrt_md5_state_t md5st;
-    ddsrt_md5_init(&md5st);
-    ddsrt_md5_append(&md5st, static_cast<const ddsrt_md5_byte_t*>(ptr->key().value), 16);
-    ddsrt_md5_finish(&md5st, static_cast<ddsrt_md5_byte_t*>(buf->value));
-  }
+  const T* sample;
+  if (ptr->loan && (ptr->loan->metadata->sample_state == DDS_LOANED_SAMPLE_STATE_RAW_KEY ||
+                   ptr->loan->metadata->sample_state == DDS_LOANED_SAMPLE_STATE_RAW_DATA))
+    sample = static_cast<const T*>(ptr->loan->sample_ptr);
   else
-  {
-    memcpy(buf->value, ptr->key().value, 16);
-  }
+    sample = ptr->getT();
+  using key_stream = typename std::conditional<std::is_same<S, xcdr_v2_stream>::value,
+    xcdr_v2_stream, basic_cdr_stream>::type;
+  to_key<T, key_stream, false>(*sample, *buf, force_md5);
 }
 
 template<typename T, typename S>
@@ -739,10 +735,7 @@ struct ddsi_serdata* serdata_from_psmx (
     switch (md->cdr_identifier)
     {
       case DDSI_RTPS_CDR_LE: case DDSI_RTPS_CDR_BE:
-        if (TopicTraits<T>::allowableEncodings() & DDS_DATA_REPRESENTATION_FLAG_XCDR1)
-          deser_result = deserialize_sample_from_buffer_impl<T,basic_cdr_stream>(loan->sample_ptr, md->sample_size, *(d->getT(false)), kind, native_endianness());
-        else
-          deser_result = deserialize_sample_from_buffer_impl<T,xcdr_v1_stream>(loan->sample_ptr, md->sample_size, *(d->getT(false)), kind, native_endianness());
+        deser_result = deserialize_sample_from_buffer_impl<T,xcdr_v1_stream>(loan->sample_ptr, md->sample_size, *(d->getT(false)), kind, native_endianness());
         break;
       case DDSI_RTPS_PL_CDR_LE: case DDSI_RTPS_PL_CDR_BE:
         deser_result = deserialize_sample_from_buffer_impl<T,xcdr_v1_stream>(loan->sample_ptr, md->sample_size, *(d->getT(false)), kind, native_endianness());
@@ -793,7 +786,7 @@ struct ddscxx_serdata_ops: public ddsi_serdata_ops {
   &serdata_untyped_to_sample<T>,
   &serdata_free<T>,
   &serdata_print<T>,
-  &serdata_get_keyhash<T>,
+  &serdata_get_keyhash<T, S>,
   &serdata_from_loaned_sample<T, S>,
   &serdata_from_psmx<T>
   } { ; }
@@ -1126,7 +1119,9 @@ ddscxx_sertype<T,S>::ddscxx_sertype()
     dtp |= DDS_DATA_TYPE_CONTAINS_KEY;
   if (TopicTraits<T>::isSelfContained())
     dtp |= DDS_DATA_TYPE_IS_MEMCPY_SAFE;
-  
+  if (TopicTraits<T>::defaultToXCDR2Encoding())
+    dtp |= DDS_DATA_TYPE_DEFAULTS_TO_XCDR2;
+
   ddsi_sertype_init_props(
       static_cast<ddsi_sertype*>(this),
       TopicTraits<T>::getTypeName(),

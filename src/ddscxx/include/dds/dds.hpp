@@ -23,7 +23,7 @@
  * This utility header includes the headers of all the DDS DCPS modules.
  */
 
-#ifdef _WIN32
+#ifdef _MSC_VER
 #pragma warning( push )
 #pragma warning( disable : 4250 )
 #pragma warning( disable : 4251 )
@@ -39,7 +39,7 @@
 
 #include <dds/core/QosProvider.hpp>
 
-#ifdef _WIN32
+#ifdef _MSC_VER
 #pragma warning ( pop )
 #pragma warning( push )
 #pragma warning( disable : 4250 )

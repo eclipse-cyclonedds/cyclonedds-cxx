@@ -117,10 +117,20 @@ emit_traits(
     "{\n"
     "  return false;\n"
     "}\n\n";
+  static const char *constantsizefmt =
+    "template <> constexpr bool TopicTraits<%1$s>::isConstantSerializedSize()\n"
+    "{\n"
+    "  return true;\n"
+    "}\n\n";
   static const char *datarepsfmt =
     "template <> constexpr allowable_encodings_t TopicTraits<%1$s>::allowableEncodings()\n"
     "{\n"
     "  return 0x%2$Xu;\n"
+    "}\n\n";
+  static const char *defaultxcdr2fmt =
+    "template <> constexpr bool TopicTraits<%1$s>::defaultToXCDR2Encoding()\n"
+    "{\n"
+    "  return true;\n"
     "}\n\n";
   static const char *extensibilityfmt =
     "template <> constexpr extensibility TopicTraits<%1$s>::getExtensibility()\n"
@@ -161,8 +171,15 @@ emit_traits(
       idl_fprintf(gen->header.handle, selfcontainedfmt, name) < 0)
     return IDL_RETCODE_NO_MEMORY;
 
+  if (is_constant_serialized_size(node) &&
+      idl_fprintf(gen->header.handle, constantsizefmt, name) < 0)
+    return IDL_RETCODE_NO_MEMORY;
+
   if (emit_isKeyless(pstate, node) &&
       idl_fprintf(gen->header.handle, keylessfmt, name) < 0)
+    return IDL_RETCODE_NO_MEMORY;
+  if (idl_xcdr2_is_default(node) &&
+      idl_fprintf(gen->header.handle, defaultxcdr2fmt, name) < 0)
     return IDL_RETCODE_NO_MEMORY;
 
   idl_extensibility_t ext = get_extensibility(node);

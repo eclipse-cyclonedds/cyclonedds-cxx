@@ -87,6 +87,21 @@ public:
      * User-defined data attached to the participant via a QosPolicy
      */
     const ::dds::core::policy::UserData& user_data() const;
+
+    /**
+     * User-defined Property attached to the participant via a QosPolicy
+     */
+    const ::dds::core::policy::Property& property() const;
+
+    /**
+     * User-defined BinaryProperty attached to the participant via a QosPolicy
+     */
+    const ::dds::core::policy::BinaryProperty& binary_property() const;
+
+    /**
+     * User-defined EntityName attached to the participant via a QosPolicy
+     */
+    const ::dds::core::policy::EntityName& entity_name() const;
 };
 
 /// @brief
@@ -221,7 +236,7 @@ public:
 /// is enabled, and it is disposed when that DataWriter is deleted. An updated
 /// PublicationBuiltinTopicData sample is written each time the DataWriter (or
 /// the Publisher to which it belongs) modifies a QosPolicy that applies to the
-/// entities connected to it. Also will it be updated when the writer looses or
+/// entities connected to it. Also will it be updated when the writer loses or
 /// regains its liveliness.
 ///
 /// @code{.cpp}
@@ -310,6 +325,22 @@ public:
      * QosPolicy attached to the DataWriter
      */
     const ::dds::core::policy::UserData&           user_data() const;
+
+    /**
+     * QosPolicy attached to the DataWriter
+     */
+    const ::dds::core::policy::Property&           property() const;
+
+    /**
+     * QosPolicy attached to the DataWriter
+     */
+    const ::dds::core::policy::BinaryProperty&     binary_property() const;
+
+    /**
+     * QosPolicy attached to the DataWriter
+     */
+    const ::dds::core::policy::EntityName& entity_name() const;
+
 
     /**
      * QosPolicy attached to the DataWriter
@@ -447,6 +478,21 @@ public:
      * QosPolicy attached to the DataReader
      */
     const ::dds::core::policy::UserData&           user_data() const;
+
+    /**
+     * QosPolicy attached to the DataReader
+     */
+    const ::dds::core::policy::Property&           property() const;
+
+    /**
+     * QosPolicy attached to the DataReader
+     */
+    const ::dds::core::policy::BinaryProperty&     binary_property() const;
+
+    /**
+     * QosPolicy attached to the DataReader
+     */
+    const ::dds::core::policy::EntityName& entity_name() const;
 
     /**
      * QosPolicy attached to the DataReader

@@ -74,7 +74,7 @@ private:
 
     template<typename T>
     void validate_impl(const T &msg, const std::vector<uint8_t> &exp, endianness end) {
-        basic_cdr_stream str(end);
+        xcdr_v1_stream str(end);
 
         move(str, msg, key_mode::not_key);
 
@@ -99,7 +99,7 @@ TEST_F(Serdata, alignment)
 {
     Endianness::Msg msg({16,25,36},65535);
 
-    basic_cdr_stream str(endianness::little_endian);
+    xcdr_v1_stream str(endianness::little_endian);
     std::vector<unsigned char> vec(8,0x0);
     str.set_buffer(vec.data(), vec.size());
 
@@ -117,9 +117,9 @@ TEST_F(Serdata, deserialization_big_endianness)
     auto msg = getMsg(endianness::big_endian);
 
     if (native_endianness() == endianness::big_endian)
-      ASSERT_EQ(msg.l(), 0x04030201);
+      ASSERT_EQ(msg.l(), 0x04030201u);
     else
-      ASSERT_EQ(msg.l(), 0x01020304);
+      ASSERT_EQ(msg.l(), 0x01020304u);
 }
 
 /*
@@ -131,9 +131,9 @@ TEST_F(Serdata, deserialization_little_endianness)
     auto msg = getMsg(endianness::little_endian);
 
     if (native_endianness() == endianness::little_endian)
-      ASSERT_EQ(msg.l(), 0x04030201);
+      ASSERT_EQ(msg.l(), 0x04030201u);
     else
-      ASSERT_EQ(msg.l(), 0x01020304);
+      ASSERT_EQ(msg.l(), 0x01020304u);
 }
 
 /*
@@ -144,7 +144,7 @@ TEST_F(Serdata, serialization_big_endianness)
     Endianness::Msg msg({0x4,0x5,0x6},
                      4278255360); //(0xFF00FF00 LE)
 
-    auto d = static_cast<const ddscxx_serdata<Endianness::Msg>*>(serdata_from_sample<Endianness::Msg, basic_cdr_stream>(
+    auto d = static_cast<const ddscxx_serdata<Endianness::Msg>*>(serdata_from_sample<Endianness::Msg, xcdr_v1_stream>(
         m_st,
         SDK_DATA,
         static_cast<const void*>(&msg)));
@@ -244,11 +244,11 @@ template<typename T>
 static void test_keyhash(const T& sample, const kh_t& expected, const kh_t& expected_md5)
 {
     auto st = org::eclipse::cyclonedds::topic::TopicTraits<T>::getSerType(DDS_DATA_REPRESENTATION_FLAG_XCDR1);
-    auto sd = serdata_from_sample<T, org::eclipse::cyclonedds::core::cdr::basic_cdr_stream>(st, SDK_DATA, &sample);
+    auto sd = serdata_from_sample<T, org::eclipse::cyclonedds::core::cdr::xcdr_v1_stream>(st, SDK_DATA, &sample);
     ASSERT_GT(sd->hash, static_cast<uint32_t>(0));
     struct ddsi_keyhash khraw, khraw_md5;
-    serdata_get_keyhash<T>(sd, &khraw, false);
-    serdata_get_keyhash<T>(sd, &khraw_md5, true);
+    sd->ops->get_keyhash(sd, &khraw, false);
+    sd->ops->get_keyhash(sd, &khraw_md5, true);
     kh_t kh, kh_md5;
     std::copy(std::begin(khraw.value), std::end(khraw.value), std::begin(kh));
     std::copy(std::begin(khraw_md5.value), std::end(khraw_md5.value), std::begin(kh_md5));
@@ -257,7 +257,7 @@ static void test_keyhash(const T& sample, const kh_t& expected, const kh_t& expe
     delete static_cast<ddscxx_serdata<T> *>(sd);
     //hacky and ugly, but we cannot call the sertype_free function, as the C type is referenced nowhere
     dds_free(st->type_name);
-    delete static_cast<ddscxx_sertype<T,org::eclipse::cyclonedds::core::cdr::basic_cdr_stream>*>(st);
+    delete static_cast<ddscxx_sertype<T,org::eclipse::cyclonedds::core::cdr::xcdr_v1_stream>*>(st);
 }
 
 TEST_F(Serdata, keyhash_nokey)
@@ -272,11 +272,11 @@ TEST_F(Serdata, keyhash_nokey)
 
 TEST_F(Serdata, keyhash_smallkey)
 {
-    // perl -e 'print pack("N*",0x12345678,0,0,0)' | md5 | sed -e 's/\(..\)/0x\1,/g' -e 's/,$//'
+    // MD5 covers the four serialized key bytes, without the trailing padding.
     using T = Keyhash::SmallKey;
     const T v{0x12345678, 0xabcdef01};
     const kh_t kh{0x12,0x34,0x56,0x78,0,0,0,0,0,0,0,0,0,0,0,0};
-    const kh_t kh_md5{0x85,0x47,0xc6,0x54,0x16,0x3c,0x12,0x43,0x85,0x14,0x91,0x8a,0x1b,0xa8,0x7f,0xeb};
+    const kh_t kh_md5{0x89,0x1a,0x26,0xe0,0x58,0x1a,0x7f,0x2c,0x9a,0x57,0x4c,0xef,0xf1,0x54,0x9e,0xe1};
     test_keyhash<T>(v, kh, kh_md5);
 }
 
@@ -302,10 +302,22 @@ TEST_F(Serdata, keyhash_stringkey)
 
 TEST_F(Serdata, keyhash_bstringkey)
 {
-    // perl -e '$v=pack("N/Z*x@16","Elckerlijc");print $v' | md5 | sed -e 's/\(..\)/0x\1,/g' -e 's/,$//'
+    // MD5 covers the length and null-terminated string, without trailing padding.
     using T = Keyhash::BStringKey;
     const T v{"Elckerlijc",0xabcdef01};
     const kh_t kh{0x00,0x00,0x00,0x0b,0x45,0x6c,0x63,0x6b,0x65,0x72,0x6c,0x69,0x6a,0x63,0x00,0x00};
-    const kh_t kh_md5{0x39, 0x59, 0x90, 0xf2, 0x0f, 0xd2, 0x53, 0x5a, 0x54, 0x07, 0xec, 0xa5, 0x65, 0xcc, 0xd2, 0xd7};
+    const kh_t kh_md5{0xea,0x5d,0x9c,0xa7,0x34,0x3a,0x83,0x1e,0x4d,0x96,0xa9,0x15,0x5f,0x86,0xe6,0xac};
     test_keyhash<T>(v, kh, kh_md5);
+}
+
+TEST_F(Serdata, keyhash_long_bstringkey)
+{
+    using T = Keyhash::BStringLongKey;
+    const T short_v{"short",0xabcdef01};
+    const kh_t short_kh{0xa8,0x8e,0xd6,0x84,0xd3,0xcd,0xcb,0x7c,0x86,0xd4,0x88,0x9b,0xc9,0xb2,0xca,0x51};
+    test_keyhash<T>(short_v, short_kh, short_kh);
+
+    const T long_v{"longkeyabcdefghijklm",0xabcdef01};
+    const kh_t long_kh{0x12,0xa5,0x80,0x51,0xa3,0xf9,0x4e,0xb0,0xef,0xe2,0x09,0x6d,0xd0,0x63,0x37,0x19};
+    test_keyhash<T>(long_v, long_kh, long_kh);
 }

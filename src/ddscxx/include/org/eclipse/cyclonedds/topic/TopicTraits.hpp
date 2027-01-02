@@ -17,6 +17,7 @@
 
 #include "dds/ddsrt/heap.h"
 #include "dds/ddsi/ddsi_serdata.h"
+#include "org/eclipse/cyclonedds/core/cdr/basic_cdr_ser.hpp"
 #include "org/eclipse/cyclonedds/core/cdr/cdr_enums.hpp"
 #include "dds/features.hpp"
 
@@ -51,7 +52,6 @@ namespace topic
 using core::cdr::extensibility;
 using core::cdr::encoding_version;
 using core::cdr::allowable_encodings_t;
-using core::cdr::basic_cdr_stream;
 using core::cdr::xcdr_v1_stream;
 using core::cdr::xcdr_v2_stream;
 
@@ -68,6 +68,14 @@ public:
      * @return Whether TOPIC does not contain any fields marked as key fields.
      */
     static constexpr bool isKeyless()
+    {
+        return false;
+    }
+
+    /**
+     * @brief Returns whether TOPIC should use XCDR2 by default.
+     */
+    static constexpr bool defaultToXCDR2Encoding()
     {
         return false;
     }
@@ -96,7 +104,7 @@ public:
     static ddsi_sertype *getSerType(allowable_encodings_t kinds = allowableEncodings())
     {
         if (kinds & allowableEncodings() & DDS_DATA_REPRESENTATION_FLAG_XCDR1)
-            return static_cast<ddsi_sertype*>(new ddscxx_sertype<TOPIC,basic_cdr_stream>());
+            return static_cast<ddsi_sertype*>(new ddscxx_sertype<TOPIC,xcdr_v1_stream>());
         else if (kinds & allowableEncodings() & DDS_DATA_REPRESENTATION_FLAG_XCDR2)
             return static_cast<ddsi_sertype*>(new ddscxx_sertype<TOPIC,xcdr_v2_stream>());
         else
@@ -126,6 +134,20 @@ public:
     static constexpr bool isSelfContained()
     {
         return true;
+    }
+
+    /**
+     * @brief Returns whether all instances of TOPIC serialize to the same size.
+     *
+     * Used by serialization code to decide whether a computed serialized size can be cached.
+     * The default is conservative so older or hand-written topic traits stay on the per-sample
+     * size calculation path unless they explicitly opt in.
+     *
+     * @return Whether TOPIC has a constant serialized size.
+     */
+    static constexpr bool isConstantSerializedSize()
+    {
+        return false;
     }
 
     /**

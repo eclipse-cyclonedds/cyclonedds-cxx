@@ -60,6 +60,30 @@ public:
 
 };
 
+template<typename T, typename S>
+static void verify_read_bound_exceeded(const bytes &in)
+{
+  bytes incopy(in);
+  T buffer;
+  S stream(endianness::big_endian);
+  stream.set_buffer(incopy.data(), incopy.size());
+  ASSERT_FALSE(read(stream, buffer, key_mode::not_key));
+  ASSERT_NE(static_cast<uint64_t>(0), stream.status() & serialization_status::read_bound_exceeded);
+}
+
+template<typename T, typename S>
+static void verify_sequence_read_rejected(const bytes &in)
+{
+  bytes incopy(in);
+  T buffer;
+  S stream(endianness::big_endian);
+  stream.set_buffer(incopy.data(), incopy.size());
+  ASSERT_FALSE(read(stream, buffer, key_mode::not_key));
+  ASSERT_NE(static_cast<uint64_t>(0), stream.status() & serialization_status::read_bound_exceeded);
+  // the sequence length must be rejected before the elements are allocated
+  ASSERT_EQ(buffer.l().capacity(), 0u);
+}
+
 /*verifying streamer will not read/write beyond the end of the indicated buffer*/
 
 TEST_F(CDRStreamer, cdr_boundary)
@@ -70,7 +94,7 @@ TEST_F(CDRStreamer, cdr_boundary)
 
   std::vector<char> buffer(32,0x0);
 
-  basic_cdr_stream str;
+  xcdr_v1_stream str;
   str.set_buffer(buffer.data(), 12);
 
   ASSERT_FALSE(write(str, BS, key_mode::not_key)); /*this write should fail, as the buffer limit is too small*/
@@ -91,13 +115,47 @@ TEST_F(CDRStreamer, cdr_boundary)
   ASSERT_EQ(BS, BS2);
 }
 
+TEST_F(CDRStreamer, cdr_reject_oversized_nested_read_limits)
+{
+  bytes v2_dheader {
+      0x00, 0x00, 0x01, 0x00 /*appendablestruct.dheader*/
+      };
+  bytes v2_emheader_known {
+      0x00, 0x00, 0x00, 0x08 /*mutablestruct.dheader*/,
+      0x40, 0x00, 0x00, 0x03 /*mutablestruct.str.emheader*/,
+      0x00, 0x00, 0x01, 0x00 /*mutablestruct.str.emheader.nextint*/
+      };
+  bytes v2_emheader_unknown {
+      0x00, 0x00, 0x00, 0x08 /*mutablestruct.dheader*/,
+      0x40, 0x00, 0x00, 0x02 /*unknown emheader*/,
+      0x00, 0x00, 0x01, 0x00 /*unknown emheader.nextint*/
+      };
+  bytes v2_emheader_overflow {
+      0x00, 0x00, 0x00, 0x08 /*mutablestruct.dheader*/,
+      0x70, 0x00, 0x00, 0x03 /*mutablestruct.str.emheader, nextint*8*/,
+      0xff, 0xff, 0xff, 0xff /*mutablestruct.str.emheader.nextint*/
+      };
+  bytes v1_member_known {
+      0x00, 0x05, 0x01, 0x00 /*mutablestruct.c.mheader*/
+      };
+  bytes v1_member_unknown {
+      0x00, 0x02, 0x01, 0x00 /*unknown mheader*/
+      };
+
+  verify_read_bound_exceeded<appendablestruct, xcdr_v2_stream>(v2_dheader);
+  verify_read_bound_exceeded<mutablestruct, xcdr_v2_stream>(v2_emheader_known);
+  verify_read_bound_exceeded<mutablestruct, xcdr_v2_stream>(v2_emheader_unknown);
+  verify_read_bound_exceeded<mutablestruct, xcdr_v2_stream>(v2_emheader_overflow);
+  verify_read_bound_exceeded<mutablestruct, xcdr_v1_stream>(v1_member_known);
+  verify_read_bound_exceeded<mutablestruct, xcdr_v1_stream>(v1_member_unknown);
+}
+
 /*verifying reads/writes of a basic struct*/
 
 TEST_F(CDRStreamer, cdr_basic)
 {
   basicstruct BS(123456, 'g', "abcdef", 654.321);
 
-  readwrite_test(BS, BS, BS_basic_normal, BS_basic_key, basic_cdr_stream);
   readwrite_test(BS, BS, BS_basic_normal, BS_basic_key, xcdr_v1_stream);
   readwrite_test(BS, BS, BS_xcdrv2_normal, BS_basic_key, xcdr_v2_stream);
 }
@@ -108,7 +166,6 @@ TEST_F(CDRStreamer, cdr_appendable)
 {
   appendablestruct AS(123456, 'g', "abcdef", 654.321);
 
-  readwrite_test_fail(AS, AS, basic_cdr_stream);
   readwrite_test(AS, AS, BS_basic_normal, BS_basic_key, xcdr_v1_stream);
   readwrite_test(AS, AS, AS_xcdr_v2_normal, AS_xcdr_v2_key, xcdr_v2_stream);
 }
@@ -122,27 +179,25 @@ TEST_F(CDRStreamer, cdr_mutable)
   bytes MS_xcdr_v1_normal {
       0x00, 0x07, 0x00, 0x04 /*mutablestruct.l.mheader*/,
       0x00, 0x01, 0xE2, 0x40 /*mutablestruct.l*/,
-      0x40, 0x05, 0x00, 0x01 /*mutablestruct.c.mheader*/,
+      0x00, 0x05, 0x00, 0x04 /*mutablestruct.c.mheader*/,
       'g' /*mutablestruct.c*/,
       0x00, 0x00, 0x00 /*padding bytes (3)*/,
       0x7F, 0x01, 0x00, 0x08 /*mutablestruct.str.mheader (pid_list_extended + length = 8)*/,
-      0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0B /*mutablestruct.str.mheader (extended)*/,
+      0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0C /*mutablestruct.str.mheader (extended)*/,
       0x00, 0x00, 0x00, 0x07 /*mutablestruct.str.length*/, 'a', 'b', 'c', 'd', 'e', 'f', '\0' /*mutablestruct.str.c_str*/,
       0x00 /*padding bytes (1)*/,
-      0x00, 0x01, 0x00, 0x0C /*mutablestruct.d.mheader*/,
-      0x00, 0x00, 0x00, 0x00 /*padding bytes (4)*/,
+      0x00, 0x01, 0x00, 0x08 /*mutablestruct.d.mheader*/,
       0x40, 0x84, 0x72, 0x91, 0x68, 0x72, 0xB0, 0x21 /*mutablestruct.d*/,
       0x7F, 0x02, 0x00, 0x00 /*mutablestruct list termination header*/
       };
   bytes MS_xcdr_v1_normal_reordered {
-      0x00, 0x01, 0x00, 0x0C /*mutablestruct.d.mheader*/,
-      0x00, 0x00, 0x00, 0x00 /*padding bytes (4)*/,
+      0x00, 0x01, 0x00, 0x08 /*mutablestruct.d.mheader*/,
       0x40, 0x84, 0x72, 0x91, 0x68, 0x72, 0xB0, 0x21 /*mutablestruct.d*/,
       0x7F, 0x01, 0x00, 0x08 /*mutablestruct.str.mheader (pid_list_extended + must_understand + length = 8)*/,
-      0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0B /*mutablestruct.str.mheader (extended)*/,
+      0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0C /*mutablestruct.str.mheader (extended)*/,
       0x00, 0x00, 0x00, 0x07 /*mutablestruct.str.length*/, 'a', 'b', 'c', 'd', 'e', 'f', '\0' /*mutablestruct.str.c_str*/,
       0x00 /*padding bytes (1)*/,
-      0x40, 0x05, 0x00, 0x01 /*mutablestruct.c.mheader*/,
+      0x00, 0x05, 0x00, 0x04 /*mutablestruct.c.mheader*/,
       'g' /*mutablestruct.c*/,
       0x00, 0x00, 0x00 /*padding bytes (3)*/,
       0x00, 0x07, 0x00, 0x04 /*mutablestruct.l.mheader*/,
@@ -150,7 +205,7 @@ TEST_F(CDRStreamer, cdr_mutable)
       0x7F, 0x02, 0x00, 0x00 /*mutablestruct list termination header*/
       };
   bytes MS_xcdr_v1_key {
-      0x40, 0x05, 0x00, 0x01 /*mutablestruct.c.mheader*/,
+      0x00, 0x05, 0x00, 0x04 /*mutablestruct.c.mheader*/,
       'g' /*mutablestruct.c*/,
       0x00, 0x00, 0x00 /*padding bytes (3)*/,
       0x7F, 0x02, 0x00, 0x00 /*mutablestruct list termination header*/
@@ -160,7 +215,7 @@ TEST_F(CDRStreamer, cdr_mutable)
       0x40, 0x00, 0x00, 0x07 /*mutablestruct.l.emheader*/,
       0x00, 0x00, 0x00, 0x04 /*mutablestruct.l.emheader.nextint*/,
       0x00, 0x01, 0xE2, 0x40 /*mutablestruct.l*/,
-      0xC0, 0x00, 0x00, 0x05 /*mutablestruct.c.emheader*/,
+      0x40, 0x00, 0x00, 0x05 /*mutablestruct.c.emheader*/,
       0x00, 0x00, 0x00, 0x01 /*mutablestruct.l.emheader.nextint*/,
       'g' /*mutablestruct.c*/,
       0x00, 0x00, 0x00 /*padding bytes (3)*/,
@@ -178,18 +233,17 @@ TEST_F(CDRStreamer, cdr_mutable)
       0x40, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x0B /*mutablestruct.str.emheader*/,
       0x00, 0x00, 0x00, 0x07 /*mutablestruct.str.length*/, 'a', 'b', 'c', 'd', 'e', 'f', '\0' /*mutablestruct.str.c_str*/,
       0x00 /*padding bytes (1)*/,
-      0x80, 0x00, 0x00, 0x05 /*mutablestruct.c.emheader*/,
+      0x00, 0x00, 0x00, 0x05 /*mutablestruct.c.emheader*/,
       'g' /*mutablestruct.c*/,
       0x00, 0x00, 0x00 /*padding bytes (3)*/,
       0x20, 0x00, 0x00, 0x07 /*mutablestruct.l.emheader*/,
       0x00, 0x01, 0xE2, 0x40 /*mutablestruct.l*/};
   bytes MS_xcdr_v2_key {
       0x00, 0x00, 0x00, 0x09 /*dheader*/,
-      0xC0, 0x00, 0x00, 0x05 /*mutablestruct.c.emheader*/,
+      0x40, 0x00, 0x00, 0x05 /*mutablestruct.c.emheader*/,
       0x00, 0x00, 0x00, 0x01 /*mutablestruct.l.emheader.nextint*/,
       'g' /*mutablestruct.c*/};
 
-  readwrite_test_fail(MS, MS, basic_cdr_stream);
   readwrite_test(MS, MS, MS_xcdr_v1_normal, MS_xcdr_v1_key, xcdr_v1_stream);
   readwrite_test(MS, MS, MS_xcdr_v2_normal, MS_xcdr_v2_key, xcdr_v2_stream);
 
@@ -262,7 +316,7 @@ TEST_F(CDRStreamer, cdr_sequence)
 
   bytes SSM_xcdr_v1_normal {
       0x7F, 0x01, 0x00, 0x08 /*sequence_struct.c.mheader (pid_list_extended + length = 8)*/,
-      0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07 /*sequence_struct.c.mheader (extended)*/,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08 /*sequence_struct.c.mheader (extended)*/,
       0x00, 0x00, 0x00, 0x03/*sequence_struct.c.length*/, 'z', 'y', 'x'/*sequence_struct.c.data*/,
       0x00 /*padding bytes (1)*/,
       0x7F, 0x01, 0x00, 0x08 /*sequence_struct.l.mheader (pid_list_extended + length = 8)*/,
@@ -272,14 +326,14 @@ TEST_F(CDRStreamer, cdr_sequence)
       };
   bytes SSM_xcdr_v1_key {
       0x7F, 0x01, 0x00, 0x08 /*sequence_struct.c.mheader (pid_list_extended + length = 8)*/,
-      0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07 /*sequence_struct.c.mheader (extended)*/,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08 /*sequence_struct.c.mheader (extended)*/,
       0x00, 0x00, 0x00, 0x03/*sequence_struct.c.length*/, 'z', 'y', 'x'/*sequence_struct.c.data*/,
       0x00 /*padding bytes (1)*/,
       0x7F, 0x02, 0x00, 0x00 /*inner list termination header*/
       };
   bytes SSM_xcdr_v2_normal {
       0x00, 0x00, 0x00, 0x2C/*sequence_struct.dheader*/,
-      0xC0, 0x00, 0x00, 0x00 /*sequence_struct.c.emheader.lc = 4 (nextint) + must_understand + id(0)*/,
+      0x40, 0x00, 0x00, 0x00 /*sequence_struct.c.emheader.lc = 4 (nextint) + id(0)*/,
       0x00, 0x00, 0x00, 0x07 /*sequence_struct.c.emheader.nextint */,
       0x00, 0x00, 0x00, 0x03/*sequence_struct.c.length*/, 'z', 'y', 'x'/*sequence_struct.c.data*/,
       0x00 /*padding bytes (1)*/,
@@ -289,7 +343,7 @@ TEST_F(CDRStreamer, cdr_sequence)
       };
   bytes SSM_xcdr_v2_key {
       0x00, 0x00, 0x00, 0x0F/*sequence_struct.dheader*/,
-      0xC0, 0x00, 0x00, 0x00 /*sequence_struct.c.emheader.lc = 4 (nextint) + must_understand + id(0)*/,
+      0x40, 0x00, 0x00, 0x00 /*sequence_struct.c.emheader.lc = 4 (nextint) + id(0)*/,
       0x00, 0x00, 0x00, 0x07 /*sequence_struct.c.emheader.nextint */,
       0x00, 0x00, 0x00, 0x03/*sequence_struct.c.length*/, 'z', 'y', 'x'/*sequence_struct.c.data*/,
       };
@@ -298,7 +352,7 @@ TEST_F(CDRStreamer, cdr_sequence)
     read it*/
   bytes SSM_xcdr_v2_normal_lc_not_4 {
       0x00, 0x00, 0x00, 0x24/*sequence_struct.dheader*/,
-      0xD0, 0x00, 0x00, 0x00 /*derived.c_d.emheader*/, /*lc = 5: length = sequence_struct.c.length*1 + must_understand + id(0)*/
+      0x50, 0x00, 0x00, 0x00 /*derived.c_d.emheader*/, /*lc = 5: length = sequence_struct.c.length*1 + id(0)*/
       0x00, 0x00, 0x00, 0x03/*sequence_struct.c.length*/, 'z', 'y', 'x'/*sequence_struct.c.data*/,
       0x00 /*padding bytes (1)*/,
       0x60, 0x00, 0x00, 0x01 /*derived.l.emheader*/, /*lc = 6: length = sequence_struct.c.length*4 + id(1)*/
@@ -306,14 +360,42 @@ TEST_F(CDRStreamer, cdr_sequence)
       };
   bytes SSM_xcdr_v2_key_lc_not_4 {
       0x00, 0x00, 0x00, 0x0B/*sequence_struct.dheader*/,
-      0xD0, 0x00, 0x00, 0x00 /*derived.c_d.emheader*/, /*lc = 5: length = sequence_struct.c.length*1 + must_understand + id(0)*/
+      0x50, 0x00, 0x00, 0x00 /*derived.c_d.emheader*/, /*lc = 5: length = sequence_struct.c.length*1 + id(0)*/
       0x00, 0x00, 0x00, 0x03/*sequence_struct.c.length*/, 'z', 'y', 'x'/*sequence_struct.c.data*/,
       };
 
-  readwrite_test_fail(SSM, SSM, basic_cdr_stream);
   readwrite_test(SSM, SSM, SSM_xcdr_v1_normal, SSM_xcdr_v1_key, xcdr_v1_stream);
   readwrite_test(SSM, SSM, SSM_xcdr_v2_normal, SSM_xcdr_v2_key, xcdr_v2_stream);
   read_test(SSM, SSM, SSM_xcdr_v2_normal_lc_not_4, SSM_xcdr_v2_key_lc_not_4, xcdr_v2_stream);
+}
+
+/*verifying sequence lengths read from the stream are checked before allocating the elements*/
+
+TEST_F(CDRStreamer, cdr_sequence_read_limits)
+{
+  bytes over_bound {
+      0x00, 0x00, 0x00, 0x04 /*bounded_sequence_struct.l.length, exceeds bound of 3*/,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04 /*bounded_sequence_struct.l.data*/
+      };
+  bytes beyond_data {
+      0x00, 0x10, 0x00, 0x00 /*l.length, exceeds the available data*/
+      };
+
+  verify_sequence_read_rejected<bounded_sequence_struct, xcdr_v1_stream>(over_bound);
+  verify_sequence_read_rejected<bounded_sequence_struct, xcdr_v2_stream>(over_bound);
+  verify_sequence_read_rejected<bounded_sequence_struct, xcdr_v1_stream>(beyond_data);
+  verify_sequence_read_rejected<unbounded_sequence_struct, xcdr_v1_stream>(beyond_data);
+  verify_sequence_read_rejected<unbounded_sequence_struct, xcdr_v2_stream>(beyond_data);
+
+  /*elements of an empty struct take up no space, so their number is not limited by the available data*/
+  bytes empty_elements {
+      0x00, 0x00, 0x00, 0x03 /*empty_sequence_struct.l.length*/
+      };
+  empty_sequence_struct ES;
+  xcdr_v1_stream str(endianness::big_endian);
+  str.set_buffer(empty_elements.data(), empty_elements.size());
+  ASSERT_TRUE(read(str, ES, key_mode::not_key));
+  ASSERT_EQ(ES.l().size(), 3u);
 }
 
 TEST_F(CDRStreamer, cdr_sequence_nested)
@@ -347,9 +429,82 @@ TEST_F(CDRStreamer, cdr_sequence_nested)
         0x00, 0x00, 0x00, 0x02/*sequence_struct.b[1].length*/, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05,
       };
 
-  readwrite_deeper_test(SS, SS, SS_basic_normal, SS_basic_key, basic_cdr_stream);
   readwrite_deeper_test(SS, SS, SS_basic_normal, SS_basic_key, xcdr_v1_stream);
   readwrite_deeper_test(SS, SS, SS_basic_normal_delimited, SS_key_v2, xcdr_v2_stream);
+}
+
+template<typename S, typename T>
+static void cdr_roundtrip(const T& in, T& out)
+{
+  S size_stream(endianness::big_endian);
+  ASSERT_TRUE(move(size_stream, in, key_mode::not_key));
+
+  bytes buffer(size_stream.position());
+  S write_stream(endianness::big_endian);
+  write_stream.set_buffer(buffer.data(), buffer.size());
+  ASSERT_TRUE(write(write_stream, in, key_mode::not_key));
+
+  S read_stream(endianness::big_endian);
+  read_stream.set_buffer(buffer.data(), buffer.size());
+  ASSERT_TRUE(read(read_stream, out, key_mode::not_key));
+}
+
+template<typename S>
+static void recursive_node_roundtrip(const recursive_node& in)
+{
+  recursive_node out;
+  cdr_roundtrip<S>(in, out);
+  ASSERT_EQ(out, in);
+}
+
+TEST_F(CDRStreamer, cdr_recursive_sequence)
+{
+  recursive_node root;
+  root.value(1);
+
+  recursive_node child;
+  child.value(2);
+
+  recursive_node grandchild;
+  grandchild.value(3);
+  child.children().push_back(grandchild);
+  root.children().push_back(child);
+
+  recursive_node_roundtrip<xcdr_v1_stream>(root);
+  recursive_node_roundtrip<xcdr_v2_stream>(root);
+}
+
+template<typename S>
+static void recursive_union_roundtrip(const recursive_union& in)
+{
+  recursive_union out;
+  cdr_roundtrip<S>(in, out);
+  ASSERT_EQ(out, in);
+}
+
+TEST_F(CDRStreamer, cdr_recursive_union_sequence)
+{
+  recursive_union leaf;
+  leaf.value(7);
+
+  recursive_union child;
+  child.children({leaf});
+
+  recursive_union root;
+  root.children({child});
+
+  recursive_union_roundtrip<xcdr_v1_stream>(root);
+  recursive_union_roundtrip<xcdr_v2_stream>(root);
+}
+
+TEST_F(CDRStreamer, cdr_recursive_external_metadata)
+{
+  const auto &props = get_type_props<recursive_external_node>();
+
+  ASSERT_EQ(props.size(), 3u);
+  ASSERT_EQ(props[1].m_id, 1u);
+  ASSERT_EQ(props[2].m_id, 2u);
+  ASSERT_EQ(props[2].first_member, nullptr);
 }
 
 
@@ -400,7 +555,6 @@ TEST_F(CDRStreamer, cdr_array_nested)
       0x10, 0x11, 0x12/*array_struct_nested.c[1].c*/, 0x00/*pad*/, 0x00, 0x13/*array_struct_nested.c[1].l*/
       };
 
-  readwrite_deeper_test(ARS, ARS, ARS_normal, ARS_key, basic_cdr_stream);
   readwrite_deeper_test(ARS, ARS, ARS_normal, ARS_key, xcdr_v1_stream);
   readwrite_deeper_test(ARS, ARS, ARS_xcdr2, ARS_key_xcdr2, xcdr_v2_stream);
 }
@@ -492,7 +646,6 @@ TEST_F(CDRStreamer, cdr_typedef)
       'd'/*base.c*/
       };
 
-  readwrite_deeper_test(TCS, TCS, TCS_normal, TCS_key, basic_cdr_stream);
   readwrite_deeper_test(TCS, TCS, TCS_normal, TCS_key, xcdr_v1_stream);
   readwrite_deeper_test(TCS, TCS, TCS_normal_delimited, TCS_key_v2, xcdr_v2_stream);
 }
@@ -549,7 +702,6 @@ TEST_F(CDRStreamer, cdr_pragma)
       0x00, 0x00, 0x03, 0x7A/*pragma_keys.d.s_2.l_2*/
       };
 
-  readwrite_test(PS, PS_key_test, PS_basic_normal, PS_basic_key, basic_cdr_stream);
   readwrite_test(PS, PS_key_test, PS_basic_normal, PS_basic_key, xcdr_v1_stream);
   readwrite_test(PS, PS_key_test, PS_basic_normal, PS_basic_key, xcdr_v2_stream);
 }
@@ -560,15 +712,6 @@ TEST_F(CDRStreamer, cdr_enum)
 {
   enum_struct ES(enum_8::second_8, enum_16::third_16, enum_32::fourth_32);
 
-  /*basic cdr treats all enums as 32 bit integers*/
-  bytes ES_basic_normal {
-      0x00, 0x00, 0x00 ,0x01 /*enum_struct.c*/,
-      0x00, 0x00, 0x00, 0x02 /*enum_struct.b*/,
-      0x00, 0x00, 0x00, 0x03 /*enum_struct.a*/
-      };
-  bytes ES_basic_key {
-      0x00, 0x00, 0x00, 0x01 /*enum_struct.c*/
-      };
   /*xcdr_v1 and xcdr_v2 treat bitbounded enums in the same manner*/
   bytes ES_xcdr_v1_normal {
       0x01 /*enum_struct.c*/,
@@ -580,7 +723,6 @@ TEST_F(CDRStreamer, cdr_enum)
       0x01 /*enum_struct.c*/
       };
 
-  readwrite_test(ES, ES, ES_basic_normal, ES_basic_key, basic_cdr_stream);
   readwrite_test(ES, ES, ES_xcdr_v1_normal, ES_xcdr_v1_key, xcdr_v1_stream);
   readwrite_test(ES, ES, ES_xcdr_v1_normal, ES_xcdr_v1_key, xcdr_v2_stream);
 }
@@ -593,7 +735,10 @@ TEST_F(CDRStreamer, cdr_optional)
   optional_appendable_struct OAS(DDSCXX_STD_IMPL_NULLOPT, 'b', 'c');
   optional_mutable_struct OMS(DDSCXX_STD_IMPL_NULLOPT, 'b', 'c');
 
-  /*no basic cdr, since it does not support optional fields*/
+  optional_final_struct OFSp('a', 'b', 'c');
+  optional_appendable_struct OASp('a', 'b', 'c');
+  optional_mutable_struct OMSp('a', 'b', 'c');
+
   bytes OFS_xcdr_v1_normal {
       0x00, 0x00, 0x00, 0x00 /*optional_final_struct.a.mheader*/,
       'b'/*optional_final_struct.a*/,
@@ -603,16 +748,43 @@ TEST_F(CDRStreamer, cdr_optional)
       'c'/*optional_final_struct.c*/
       };
   bytes OMS_xcdr_v1_normal {
-      0x00, 0x01, 0x00, 0x01 /*optional_mutable_struct.b.mheader*/,
+      0x00, 0x01, 0x00, 0x04 /*optional_mutable_struct.b.mheader*/,
       'b'/*optional_mutable_struct.b*/,
       0x00, 0x00, 0x00/*padding bytes (3)*/,
-      0x40, 0x02, 0x00, 0x01 /*optional_mutable_struct.c.mheader*/,
+      0x00, 0x02, 0x00, 0x04 /*optional_mutable_struct.c.mheader*/,
       'c'/*optional_final_struct.c*/,
       0x00, 0x00, 0x00/*padding bytes (3)*/,
       0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
       };
   bytes OMS_xcdr_v1_key {
-      0x40, 0x02, 0x00, 0x01 /*optional_mutable_struct.c.mheader*/,
+      0x00, 0x02, 0x00, 0x04 /*optional_mutable_struct.c.mheader*/,
+      'c'/*optional_final_struct.c*/,
+      0x00, 0x00, 0x00/*padding bytes (3)*/,
+      0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
+      };
+  bytes OFSp_xcdr_v1_normal {
+      0x00, 0x00, 0x00, 0x01 /*optional_final_struct.a.mheader*/,
+      'a'/*optional_final_struct.a*/,
+      'b'/*optional_final_struct.b*/,
+      'c'/*optional_final_struct.c*/
+      };
+  bytes OFSp_key {
+      'c'/*optional_final_struct.c*/
+      };
+  bytes OMSp_xcdr_v1_normal {
+      0x00, 0x00, 0x00, 0x04 /*optional_mutable_struct.a.mheader*/,
+      'a'/*optional_mutable_struct.a*/,
+      0x00, 0x00, 0x00/*padding bytes (3)*/,
+      0x00, 0x01, 0x00, 0x04 /*optional_mutable_struct.b.mheader*/,
+      'b'/*optional_mutable_struct.b*/,
+      0x00, 0x00, 0x00/*padding bytes (3)*/,
+      0x00, 0x02, 0x00, 0x04 /*optional_mutable_struct.c.mheader*/,
+      'c'/*optional_final_struct.c*/,
+      0x00, 0x00, 0x00/*padding bytes (3)*/,
+      0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
+      };
+  bytes OMSp_xcdr_v1_key {
+      0x00, 0x02, 0x00, 0x04 /*optional_mutable_struct.c.mheader*/,
       'c'/*optional_final_struct.c*/,
       0x00, 0x00, 0x00/*padding bytes (3)*/,
       0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
@@ -638,25 +810,24 @@ TEST_F(CDRStreamer, cdr_optional)
       0x00, 0x00, 0x00, 0x01, /*optional_mutable_struct.b.emheader.nextint*/
       'b', /*optional_mutable_struct.b*/
       0x00, 0x00, 0x00, /*padding bytes*/
-      0xC0, 0x00, 0x00, 0x02, /*optional_mutable_struct.c.emheader*/
+      0x40, 0x00, 0x00, 0x02, /*optional_mutable_struct.c.emheader*/
       0x00, 0x00, 0x00, 0x01, /*optional_mutable_struct.c.emheader.nextint*/
       'c' /*optional_mutable_struct.c*/
       };
   bytes OMS_xcdr_v2_key {
       0x00, 0x00, 0x00, 0x09, /*dheader*/
-      0xC0, 0x00, 0x00, 0x02, /*optional_mutable_struct.c.emheader*/
+      0x40, 0x00, 0x00, 0x02, /*optional_mutable_struct.c.emheader*/
       0x00, 0x00, 0x00, 0x01, /*optional_mutable_struct.c.emheader.nextint*/
       'c' /*optional_mutable_struct.c*/
       };
 
-  /* basic cdr does not support optional fields,
-     therefore the streamer should enter error status
-     when the streamer is asked to write them */
-  readwrite_test_fail(OFS, OFS, basic_cdr_stream);
-
   readwrite_test(OFS, OFS, OFS_xcdr_v1_normal, OFS_key,         xcdr_v1_stream);
   readwrite_test(OAS, OAS, OFS_xcdr_v1_normal, OFS_key,         xcdr_v1_stream);
   readwrite_test(OMS, OMS, OMS_xcdr_v1_normal, OMS_xcdr_v1_key, xcdr_v1_stream);
+
+  readwrite_test(OFSp, OFSp, OFSp_xcdr_v1_normal, OFSp_key,         xcdr_v1_stream);
+  readwrite_test(OASp, OASp, OFSp_xcdr_v1_normal, OFSp_key,         xcdr_v1_stream);
+  readwrite_test(OMSp, OMSp, OMSp_xcdr_v1_normal, OMSp_xcdr_v1_key, xcdr_v1_stream);
 
   readwrite_test(OFS, OFS, OFS_xcdr_v2_normal, OFS_key,         xcdr_v2_stream);
   readwrite_test(OAS, OAS, OAS_xcdr_v2_normal, OAS_xcdr_v2_key, xcdr_v2_stream);
@@ -679,19 +850,19 @@ TEST_F(CDRStreamer, cdr_must_understand)
   must_understand_struct MU('a','b','c');
 
   bytes v1 {
-      0x00, 0x01, 0x00, 0x01 /*must_understand_struct.a.mheader*/,
+      0x00, 0x01, 0x00, 0x04 /*must_understand_struct.a.mheader*/,
       'a'/*must_understand_struct.a*/,
       0x00, 0x00, 0x00/*padding bytes*/,
-      0x40, 0x02, 0x00, 0x01 /*must_understand_struct.b.mheader*/,
+      0x40, 0x02, 0x00, 0x04 /*must_understand_struct.b.mheader*/,
       'b'/*must_understand_struct.b*/,
       0x00, 0x00, 0x00/*padding bytes*/,
-      0x40, 0x03, 0x00, 0x01 /*must_understand_struct.c.mheader*/,
+      0x00, 0x03, 0x00, 0x04 /*must_understand_struct.c.mheader*/,
       'c'/*must_understand_struct.c*/,
       0x00, 0x00, 0x00/*padding bytes*/,
       0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
       };
   bytes v1_key {
-      0x40, 0x03, 0x00, 0x01 /*must_understand_struct.c.mheader*/,
+      0x00, 0x03, 0x00, 0x04 /*must_understand_struct.c.mheader*/,
       'c'/*must_understand_struct.c*/,
       0x00, 0x00, 0x00/*padding bytes*/,
       0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
@@ -706,26 +877,25 @@ TEST_F(CDRStreamer, cdr_must_understand)
       0x00, 0x00, 0x00, 0x01, /*must_understand_struct.b.emheader.nextint*/
       'b', /*must_understand_struct.b*/
       0x00, 0x00, 0x00, /*padding bytes*/
-      0xC0, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
+      0x40, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
       0x00, 0x00, 0x00, 0x01, /*must_understand_struct.c.emheader.nextint*/
       'c', /*must_understand_struct.c*/
       };
   bytes v2_key {
       0x00, 0x00, 0x00, 0x09, /*dheader*/
-      0xC0, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
+      0x40, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
       0x00, 0x00, 0x00, 0x01, /*must_understand_struct.c.emheader.nextint*/
       'c', /*must_understand_struct.c*/
       };
-  readwrite_test_fail(MU, MU, basic_cdr_stream);
   readwrite_test(MU, MU, v1, v1_key, xcdr_v1_stream);
   readwrite_test(MU, MU, v2, v2_key, xcdr_v2_stream);
 
   /*these cdr streams for MU do not contain the field b so they must be rejected on read*/
   bytes v1_missing {
-      0x00, 0x01, 0x00, 0x01 /*must_understand_struct.a.mheader*/,
+      0x00, 0x01, 0x00, 0x04 /*must_understand_struct.a.mheader*/,
       'a'/*must_understand_struct.a*/,
       0x00, 0x00, 0x00/*padding bytes*/,
-      0x40, 0x02, 0x00, 0x01 /*must_understand_struct.b.mheader*/,
+      0x40, 0x02, 0x00, 0x04 /*must_understand_struct.b.mheader*/,
       'c'/*must_understand_struct.c*/,
       0x00, 0x00, 0x00/*padding bytes*/,
       0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
@@ -736,7 +906,7 @@ TEST_F(CDRStreamer, cdr_must_understand)
       0x00, 0x00, 0x00, 0x01, /*must_understand_struct.a.emheader.nextint*/
       'a', /*must_understand_struct.a*/
       0x00, 0x00, 0x00, /*padding bytes*/
-      0xC0, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
+      0x40, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
       0x00, 0x00, 0x00, 0x01, /*must_understand_struct.c.emheader.nextint*/
       'c', /*must_understand_struct.c*/
       };
@@ -747,16 +917,16 @@ TEST_F(CDRStreamer, cdr_must_understand)
     must_understand_struct but is set to must_understand, and therefore must
     also be rejected on read*/
   bytes v1_additional {
-      0x40, 0x00, 0x00, 0x01 /*must_understand field with id = 0 mheader*/,
+      0x40, 0x00, 0x00, 0x04 /*must_understand field with id = 0 mheader*/,
       'x'/*must_understand_struct[0]*/,
       0x00, 0x00, 0x00/*padding bytes*/,
-      0x00, 0x01, 0x00, 0x01 /*must_understand_struct.a.mheader*/,
+      0x00, 0x01, 0x00, 0x04 /*must_understand_struct.a.mheader*/,
       'a'/*must_understand_struct.a*/,
       0x00, 0x00, 0x00/*padding bytes*/,
-      0x40, 0x02, 0x00, 0x01 /*must_understand_struct.b.mheader*/,
+      0x40, 0x02, 0x00, 0x04 /*must_understand_struct.b.mheader*/,
       'b'/*must_understand_struct.b*/,
       0x00, 0x00, 0x00/*padding bytes*/,
-      0x40, 0x03, 0x00, 0x01 /*must_understand_struct.c.mheader*/,
+      0x00, 0x03, 0x00, 0x04 /*must_understand_struct.c.mheader*/,
       'c'/*must_understand_struct.c*/,
       0x00, 0x00, 0x00/*padding bytes*/,
       0x7F, 0x02, 0x00, 0x00 /*optional_mutable_struct list termination header*/
@@ -774,7 +944,7 @@ TEST_F(CDRStreamer, cdr_must_understand)
       0x00, 0x00, 0x00, 0x01, /*must_understand_struct.b.emheader.nextint*/
       'b', /*must_understand_struct.b*/
       0x00, 0x00, 0x00, /*padding bytes*/
-      0xC0, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
+      0x40, 0x00, 0x00, 0x03, /*must_understand_struct.c.emheader*/
       0x00, 0x00, 0x00, 0x01, /*must_understand_struct.c.emheader.nextint*/
       'c', /*must_understand_struct.c*/
       };
@@ -792,24 +962,6 @@ TEST_F(CDRStreamer, d_header_insertion)
                       {enum_8::second_8, enum_8::second_8, enum_8::second_8},
                       {enum_8::first_8, enum_8::first_8, enum_8::first_8, enum_8::first_8}});
 
-  bytes DS_key {
-    0x00, 0x00, 0x00, 0x03,
-    0x00, 0x00, 0x00, 0x02,
-    0x00, 0x00, 0x00, 0x01,
-    0x00, 0x00, 0x00, 0x00 /*d_hdr_sequences.c*/
-    };
-  bytes DS_basic {
-    0x00, 0x00, 0x00, 0x03,
-    0x00, 0x00, 0x00, 0x02,
-    0x00, 0x00, 0x00, 0x01,
-    0x00, 0x00, 0x00, 0x00, /*d_hdr_sequences.c*/
-
-    0x00, 0x00, 0x00, 0x04, /*d_hdr_sequences.l.length*/
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, /*d_hdr_sequences.l[0]*/
-    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, /*d_hdr_sequences.l[1]*/
-    0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, /*d_hdr_sequences.l[2]*/
-    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /*d_hdr_sequences.l[3]*/
-    };
   bytes DS_v1 {
     0x03, 0x02, 0x01, 0x00, /*d_hdr_sequences.c*/
 
@@ -848,7 +1000,6 @@ TEST_F(CDRStreamer, d_header_insertion)
     0x03, 0x02, 0x01, 0x00, /*d_hdr_sequences.c*/
     };
 
-  readwrite_test(DS, DS, DS_basic, DS_key, basic_cdr_stream);
   readwrite_test(DS, DS, DS_v1, DS_v1_key, xcdr_v1_stream);
   readwrite_test(DS, DS, DS_v2, DS_v2_key, xcdr_v2_stream);
 }

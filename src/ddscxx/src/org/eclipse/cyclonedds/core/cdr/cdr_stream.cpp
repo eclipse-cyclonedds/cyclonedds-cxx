@@ -34,7 +34,8 @@ bool cdr_stream::align(size_t newalignment, bool add_zeroes)
 
   auto al = alignment(std::min(newalignment, m_max_alignment));
 
-  size_t tomove = (al - position() % al) % al;
+  size_t refpos = position() - m_alignment_offset;
+  size_t tomove = (al - refpos % al) % al;
 
   if (tomove) {
     if (m_mode ==  stream_mode::read || m_mode == stream_mode::write) {
@@ -84,7 +85,8 @@ const entity_properties_t* cdr_stream::previous_entity(const entity_properties_t
 bool cdr_stream::bytes_available(size_t N, bool peek)
 {
   assert(m_buffer_end.size());
-  if (position()+N > m_buffer_end.top()) {
+  const size_t end = std::min(m_buffer_end.top(), m_buffer_size);
+  if (position() > end || N > end - position()) {
     switch (m_mode) {
       case stream_mode::read:
         return !peek && !status(read_bound_exceeded);
@@ -99,14 +101,40 @@ bool cdr_stream::bytes_available(size_t N, bool peek)
   return true;
 }
 
+bool cdr_stream::push_buffer_end(size_t N)
+{
+  assert(m_buffer_end.size());
+  const size_t end = std::min(m_buffer_end.top(), m_buffer_size);
+  if (position() > end || N > end - position()) {
+    status(read_bound_exceeded);
+    return false;
+  }
+  m_buffer_end.push(position() + N);
+  return true;
+}
+
+bool cdr_stream::skip(size_t N)
+{
+  assert(m_buffer_end.size());
+  const size_t end = std::min(m_buffer_end.top(), m_buffer_size);
+  if (position() > end || N > end - position()) {
+    status(read_bound_exceeded);
+    return false;
+  }
+  incr_position(N);
+  return true;
+}
+
 void cdr_stream::reset()
 {
   position(0);
   alignment(0);
+  m_alignment_offset = 0;
   m_status = 0;
   m_buffer_end = m_buffer_size;
   m_e_off.reset();
   m_e_sz = 0;
+  m_align_offs.reset();
 }
 
 bool cdr_stream::check_struct_completeness(const entity_properties_t &props, const member_id_set &member_ids)
@@ -170,6 +198,18 @@ void cdr_stream::pop_member_start()
 {
   m_e_sz.pop();
   m_e_off.pop();
+}
+
+void cdr_stream::push_align_offset()
+{
+  m_align_offs.push(m_alignment_offset);
+  m_alignment_offset = static_cast<uint32_t>(position());
+  m_current_alignment = 8;
+}
+
+void cdr_stream::pop_align_offset()
+{
+  m_alignment_offset = m_align_offs.pop();
 }
 
 }

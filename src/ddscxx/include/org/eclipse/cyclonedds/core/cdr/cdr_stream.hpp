@@ -7,7 +7,7 @@
 // http://www.eclipse.org/org/documents/edl-v10.php.
 //
 // SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
- 
+
 #ifndef CDR_STREAM_HPP_
 #define CDR_STREAM_HPP_
 
@@ -519,6 +519,16 @@ protected:
     void pop_member_start();
 
     /**
+     * @brief Function for pushing alignment offset for XCDR1 mutable/optional.
+     */
+    void push_align_offset();
+
+    /**
+     * @brief Function for restoring alignment offset for XCDR1 mutable/optional.
+     */
+    void pop_align_offset();
+
+    /**
      * @brief
      * Checks the struct for completeness.
      *
@@ -530,6 +540,24 @@ protected:
      * @return Whether the members indicated to be necessary in props are present in member_ids.
      */
     bool check_struct_completeness(const entity_properties_t &props, const member_id_set &member_ids);
+
+    /**
+     * @brief Pushes a bounded read limit relative to the current position.
+     *
+     * @param[in] N Number of bytes in the nested serialized entity.
+     *
+     * @return Whether the nested entity fits within the current read limit.
+     */
+    bool push_buffer_end(size_t N);
+
+    /**
+     * @brief Skips bytes while respecting the current read limit.
+     *
+     * @param[in] N Number of bytes to skip.
+     *
+     * @return Whether the skipped bytes fit within the current read limit.
+     */
+    bool skip(size_t N);
 
     /**
      * @brief
@@ -548,6 +576,7 @@ protected:
         m_max_alignment,                          /**< the maximum bytes that can be aligned to*/
         m_current_alignment = 1,                  /**< the current alignment*/
         m_buffer_size = 0;                        /**< the size of the current buffer*/
+    uint32_t m_alignment_offset = 0;              /**< offset in alignment calc (XCDR1 members are as-if at position 0) */
     char* m_buffer = nullptr;                     /**< the current buffer in use*/
     uint64_t m_status = 0,                        /**< the current status of streaming*/
              m_fault_mask;                        /**< the mask for statuses that will cause streaming
@@ -559,7 +588,8 @@ protected:
     DDSCXX_WARNING_MSVC_OFF(4251)
     custom_stack<size_t, m_maximum_depth> m_buffer_end; /**< the end of reading at the current level*/
     custom_stack<uint32_t, m_maximum_depth> m_e_off, /**< the offset of the entity at the current level*/
-                                            m_e_sz; /**< the size of the entity at the current level*/
+                                            m_e_sz,  /**< the size of the entity at the current level*/
+                                            m_align_offs;
     DDSCXX_WARNING_MSVC_ON(4251)
 };
 
@@ -597,13 +627,13 @@ bool read(S &str, T& toread, size_t N = 1)
    || !str.bytes_available(sizeof(T)*N))
     return false;
 
-  const T* from = reinterpret_cast<const T*>(str.get_cursor());
   T* to = &toread;
-  assert(from);
-  if (N > 1 || sizeof(T) > 4)
-    memcpy(reinterpret_cast<void*>(to),reinterpret_cast<const void*>(from),sizeof(T)*N);
-  else
+  if (N > 1 || sizeof(T) > 4) {
+    memcpy(reinterpret_cast<void*>(to),reinterpret_cast<const void*>(str.get_cursor()),sizeof(T)*N);
+  } else {
+    const T* from = reinterpret_cast<const T*>(str.get_cursor());
     *to = *from;
+  }
 
   if (sizeof(T) > 1 && str.swap_endianness()) {
     for (size_t i = 0; i < N; i++, to++)
@@ -673,14 +703,15 @@ bool write(S& str, const T& towrite, size_t N = 1)
     return false;
 
   const T* from = &towrite;
-  T* to = reinterpret_cast<T*>(str.get_cursor());
-  assert(to);
-  if (N > 1 || sizeof(T) > 4)
-    memcpy(reinterpret_cast<void*>(to),reinterpret_cast<const void*>(from),sizeof(T)*N);
-  else
+  if (N > 1 || sizeof(T) > 4) {
+    memcpy(reinterpret_cast<void*>(str.get_cursor()),reinterpret_cast<const void*>(from),sizeof(T)*N);
+  } else {
+    T* to = reinterpret_cast<T*>(str.get_cursor());
     *to = *from;
+  }
 
   if (sizeof(T) > 1 && str.swap_endianness()) {
+    T* to = reinterpret_cast<T*>(str.get_cursor());
     for (size_t i = 0; i < N; i++, to++)
       byte_swap(to);
   }
@@ -928,10 +959,15 @@ bool move_string(S& str, const T& toincr, size_t N)
 template<typename S, typename T, std::enable_if_t<std::is_base_of<cdr_stream, S>::value, bool> = true >
 bool max_string(S& str, const T& max_sz, size_t N)
 {
+  (void)max_sz;
   if (N == 0)
     str.position(SIZE_MAX); //unbounded string, theoretical length unlimited
-  else
-    return move_string(str, max_sz, N);
+  else if (str.position() != SIZE_MAX) {
+    if (!move(str, uint32_t()))
+      return false;
+    str.incr_position(N + 1);
+    str.alignment(1);
+  }
 
   return true;
 }

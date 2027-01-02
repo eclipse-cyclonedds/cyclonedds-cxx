@@ -30,23 +30,29 @@ const uint32_t xcdr_v1_stream::pl_extended_flag_must_understand = 0x40000000;
 
 bool xcdr_v1_stream::start_member(const entity_properties_t &prop, bool is_set)
 {
-  if (header_necessary(prop) && (prop.p_ext != extensibility::ext_mutable || is_set)) {
+  if (header_necessary(prop)) {
     switch (m_mode) {
       case stream_mode::write:
-        if (!write_header(prop))
+        if ((prop.p_ext != extensibility::ext_mutable || is_set) &&
+            !write_header(prop))
           return false;
         break;
       case stream_mode::move:
       case stream_mode::max:
-        if (!move_header(prop))
+        if ((prop.p_ext != extensibility::ext_mutable || is_set) &&
+            !move_header(prop))
           return false;
         break;
       case stream_mode::read:
-        m_buffer_end.push(position() + m_e_sz.top());
+        // is_set comes from sample that is being filled (and so is typically false), but
+        // we only get here if the field is present
+        if (!push_buffer_end(m_e_sz.top()))
+          return false;
         break;
       default:
         break;
     }
+    push_align_offset();
   }
 
   push_member_start();
@@ -56,6 +62,7 @@ bool xcdr_v1_stream::start_member(const entity_properties_t &prop, bool is_set)
 bool xcdr_v1_stream::finish_member(const entity_properties_t &prop, member_id_set &member_ids, bool is_set)
 {
   if (header_necessary(prop)) {
+    pop_align_offset();
     switch (m_mode) {
       case stream_mode::write:
         if ((prop.p_ext != extensibility::ext_mutable || is_set) &&
@@ -64,6 +71,9 @@ bool xcdr_v1_stream::finish_member(const entity_properties_t &prop, member_id_se
         break;
       case stream_mode::read:
         position(m_buffer_end.pop());
+        break;
+    case stream_mode::move:
+    case stream_mode::max:
         break;
       default:
         break;
@@ -110,7 +120,8 @@ const entity_properties_t* xcdr_v1_stream::next_entity(const entity_properties_t
         continue;  //empty field
       } else if (temp.ignore) {
         //ignore this field
-        incr_position(m_e_sz.top());
+        if (!skip(m_e_sz.top()))
+          return nullptr;
         alignment(0);
         continue;
       }
@@ -131,7 +142,8 @@ const entity_properties_t* xcdr_v1_stream::next_entity(const entity_properties_t
         if (temp.must_understand &&
             status(must_understand_fail))
           return nullptr;
-        incr_position(m_e_sz.top());
+        if (!skip(m_e_sz.top()))
+          return nullptr;
         alignment(0);
       } else {
         prop = p;
@@ -176,7 +188,8 @@ const entity_properties_t* xcdr_v1_stream::first_entity(const entity_properties_
         continue;  //empty field
       } else if (temp.ignore) {
         //ignore this field
-        incr_position(m_e_sz.top());
+        if (!skip(m_e_sz.top()))
+          return nullptr;
         alignment(0);
         continue;
       }
@@ -190,7 +203,8 @@ const entity_properties_t* xcdr_v1_stream::first_entity(const entity_properties_
         if (temp.must_understand &&
             status(must_understand_fail))
           return nullptr;
-        incr_position(m_e_sz.top());
+        if (!skip(m_e_sz.top()))
+          return nullptr;
         alignment(0);
       } else {
         prop = p;
@@ -249,17 +263,26 @@ bool xcdr_v1_stream::write_header(const entity_properties_t &props)
     return false;
   } else if (extended_header(props)) {
     uint16_t smallid = pid_extended + pid_flag_must_understand;
-    uint32_t largeid = (props.m_id & pl_extended_mask) + (props.must_understand || props.is_key ? pl_extended_flag_must_understand : 0);
+    uint32_t largeid = (props.m_id & pl_extended_mask) + (props.must_understand ? pl_extended_flag_must_understand : 0);
     return write(*this, smallid) && write(*this, uint16_t(8))
         && write(*this, largeid) && write(*this, uint32_t(0));  /* length field placeholder, to be completed by finish_write_header */
   } else {
-    uint16_t smallid = static_cast<uint16_t>(props.m_id + (props.must_understand || props.is_key ? pid_flag_must_understand : 0));
+    uint16_t smallid = static_cast<uint16_t>(props.m_id + (props.must_understand ? pid_flag_must_understand : 0));
     return write(*this, smallid) && write(*this, uint16_t(0));  /* length field placeholder, to be completed by finish_write_header */
   }
 }
 
 bool xcdr_v1_stream::finish_write_header(const entity_properties_t &props)
 {
+  // RTI needs the size in the XCDR1 parameter header in a mutable struct
+  // to be a multiple of 4 bytes (XTypes 1.1), instead of the exact size as
+  // required by XTypes 1.3
+  if (props.p_ext == extensibility::ext_mutable) {
+    if (!align(4, true)) {
+      return false;
+    }
+  }
+
   auto current_position = position();
   auto current_alignment = alignment();
 

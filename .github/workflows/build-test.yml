@@ -1,0 +1,424 @@
+#
+# Copyright(c) 2021 to 2026 ZettaScale Technology and others
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License v. 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+# v. 1.0 which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+#
+
+name: Build and test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the previous run, builds of branches
+# always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build_and_test:
+    name: B&T ${{ matrix.name }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # The analyzer is not enabled for GCC, due to the sheer number of false
+        # positives
+        include:
+          - name: 'Ub 22.04 + Clang 13 (Rel, x86_64)'
+            image: ubuntu-22.04
+            build_type: Release
+            cc: clang-13
+            cxx: clang++-13
+          - name: 'Ub 22.04 + GCC 12 (Rel, x86_64)'
+            image: ubuntu-22.04
+            build_type: Release
+            cc: gcc-12
+            cxx: g++-12
+          - name: 'Ub 24.04 + GCC 12 (Deb, x86_64)'
+            image: ubuntu-24.04
+            sanitizer: address,undefined
+            cc: gcc-12
+            cxx: g++-12
+          - name: 'Ub 24.04 + GCC 12 (Deb, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            iceoryx: 'on'
+            sanitizer: address,undefined
+            cc: gcc-12
+            cxx: g++-12
+          - name: 'Ub 24.04 + GCC 12 (Deb, x86_64, no topic discovery)'
+            image: ubuntu-24.04
+            sanitizer: address
+            cc: gcc-12
+            cxx: g++-12
+            topic_discovery: 'off'
+          - name: 'Ub 24.04 + GCC 14 (Rel, x86_64)'
+            image: ubuntu-24.04
+            build_type: Release
+            sanitizer: address,undefined
+            cc: gcc-14
+            cxx: g++-14
+          - name: 'Ub 24.04 + GCC 14 (Rel, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            build_type: Release
+            iceoryx: 'on'
+            sanitizer: address,undefined
+            cc: gcc-14
+            cxx: g++-14
+          - name: 'Ub 24.04 + Clang 16 (Deb, x86_64)'
+            image: ubuntu-24.04
+            analyzer: 'on'
+            sanitizer: address
+            cc: clang-16
+            cxx: clang++-16
+          - name: 'Ub 24.04 + Clang 16 (Deb, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            iceoryx: 'on'
+            analyzer: 'on'
+            sanitizer: address,undefined
+            cc: clang-16
+            cxx: clang++-16
+          - name: 'Ub 24.04 + Clang 18 (Rel, x86_64)'
+            image: ubuntu-24.04
+            build_type: Release
+            sanitizer: address,undefined
+            cc: clang-18
+            cxx: clang++-18
+          - name: 'Ub 24.04 + Clang 18 (Rel, x86_64, Iceoryx)'
+            image: ubuntu-24.04
+            build_type: Release
+            iceoryx: 'on'
+            sanitizer: address,undefined
+            cc: clang-18
+            cxx: clang++-18
+          - name: 'Ub 26.04 + GCC 15 (Deb, x86_64)'
+            image: ubuntu-26.04
+            sanitizer: address,undefined
+            cc: gcc-15
+            cxx: g++-15
+          - name: 'Ub 26.04 + Clang 22 (Rel, x86_64)'
+            image: ubuntu-26.04
+            build_type: Release
+            sanitizer: address,undefined
+            cc: clang-22
+            cxx: clang++-22
+          # C++11 requires boost, installing boost on Windows takes forever, so use Linux
+          # Google test requires C++14 at minimum, so we can't build tests ...
+          - name: 'Ub 24.04 + Clang 18 (Deb, x86_64, C++11)'
+            image: ubuntu-24.04
+            cc: clang-18
+            cxx: clang++-18
+            legacy: 'on'
+          - name: 'Ub 24.04 + Clang 18 (Deb, arm64)'
+            image: ubuntu-24.04-arm
+            sanitizer: address,undefined
+            cc: clang-18
+            cxx: clang++-18
+          - name: 'Ub 24.04 + GCC 14 (Rel, arm64)'
+            image: ubuntu-24.04-arm
+            build_type: Release
+            sanitizer: address,undefined
+            cc: gcc-14
+            cxx: g++-14
+          - name: 'macOS 15 + Clang (Deb, arm64)'
+            image: macos-15
+            sanitizer: address
+            cc: clang
+            cxx: clang++
+          - name: 'macOS 15 + Clang (Rel, arm64)'
+            image: macos-15
+            build_type: Release
+            sanitizer: address,undefined
+            cc: clang
+            cxx: clang++
+          - name: 'Win Server 2022 + VS 2022 (Deb, x86_64)'
+            image: windows-2022
+            analyzer: 'on'
+            generator: 'Visual Studio 17 2022'
+          - name: 'Win Server 2022 + VS 2022 (Rel, x86_64)'
+            image: windows-2022
+            build_type: Release
+            generator: 'Visual Studio 17 2022'
+          - name: 'Win 11 + VS 2026 (Rel, arm64)'
+            image: windows-11-arm
+            build_type: Release
+            generator: 'Visual Studio 18 2026'
+          - name: 'Win Server 2022 + MinGW GCC 14 (Rel, x86_64)'
+            image: windows-2022
+            build_type: Release
+            generator: 'MinGW Makefiles'
+            cc: gcc
+            cxx: g++
+    env:
+      JOB_NAME: ${{ matrix.name }}
+      BUILD_TYPE: ${{ matrix.build_type || 'Debug' }}
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      GENERATOR: ${{ matrix.generator }}
+      SANITIZER: ${{ matrix.sanitizer }}
+      ANALYZER: ${{ matrix.analyzer }}
+      TOPIC_DISCOVERY: ${{ matrix.topic_discovery }}
+      ICEORYX: ${{ matrix.iceoryx }}
+      LEGACY: ${{ matrix.legacy }}
+      # Local Network Privacy in macOS 15 blocks the runner's processes from
+      # multicasting on the LAN interface, which breaks discovery in the tests;
+      # loopback is exempt, so run them over lo0
+      CYCLONEDDS_URI: >-
+        <CycloneDDS><Domain>${{ startsWith(matrix.image, 'macos')
+        && '<General><Interfaces><NetworkInterface name="lo0" multicast="true"/></Interfaces></General>'
+        || '' }}<Internal><EnableExpensiveChecks>rhc,whc</EnableExpensiveChecks><LivelinessMonitoring>true</LivelinessMonitoring></Internal><Tracing><Verbosity>config</Verbosity><OutputFile>stderr</OutputFile></Tracing></Domain></CycloneDDS>
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Build and test
+        uses: ./.github/actions/cyclonedds-cxx-build-test
+
+  # Only checks that it compiles, the result can't be run on the runner
+  cross_compile:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 'Linux (Rel, armv7)'
+            image: ubuntu-24.04
+            packages: g++-arm-linux-gnueabihf
+            cmake_args: >-
+              -DCMAKE_SYSTEM_NAME=Linux
+              -DCMAKE_SYSTEM_PROCESSOR=armv7l
+              -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc
+              -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++
+          # The variant with POSIX threads, as used by MinGW on Windows
+          - name: 'Win + MinGW GCC 13 (Rel, x86_64)'
+            image: ubuntu-24.04
+            packages: g++-mingw-w64-x86-64-posix
+            cmake_args: >-
+              -DCMAKE_SYSTEM_NAME=Windows
+              -DCMAKE_SYSTEM_PROCESSOR=AMD64
+              -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix
+              -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix
+          - name: 'Android (Rel, arm64)'
+            image: ubuntu-24.04
+            cmake_args: >-
+              -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
+              -DANDROID_ABI=arm64-v8a
+              -DANDROID_PLATFORM=android-28
+          - name: 'Android (Rel, armv7)'
+            image: ubuntu-24.04
+            cmake_args: >-
+              -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
+              -DANDROID_ABI=armeabi-v7a
+              -DANDROID_PLATFORM=android-28
+          - name: 'Android (Rel, x86_64)'
+            image: ubuntu-24.04
+            cmake_args: >-
+              -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
+              -DANDROID_ABI=x86_64
+              -DANDROID_PLATFORM=android-28
+          - name: 'Android (Rel, x86)'
+            image: ubuntu-24.04
+            cmake_args: >-
+              -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
+              -DANDROID_ABI=x86
+              -DANDROID_PLATFORM=android-28
+          - name: 'iOS (Rel, arm64)'
+            image: macos-15
+            cmake_args: -DCMAKE_SYSTEM_NAME=iOS
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Install cross compiler
+        if: matrix.packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.packages }}
+      - name: Build Cyclone DDS
+        run: |
+          git clone --depth 1 --branch master https://github.com/eclipse-cyclonedds/cyclonedds.git
+          cmake -S cyclonedds -B cyclonedds/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/cyclonedds/build/install" -DENABLE_SSL=off -DENABLE_SECURITY=off ${{ matrix.cmake_args }}
+          cmake --build cyclonedds/build --parallel 4 --target install
+      # The toolchains only search their own sysroot for packages, so point to
+      # Cyclone DDS directly
+      - name: Build Cyclone DDS C++
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCycloneDDS_DIR="$PWD/cyclonedds/build/install/lib/cmake/CycloneDDS" -DWERROR=on ${{ matrix.cmake_args }}
+          cmake --build build --parallel 4
+
+  freebsd:
+    name: B&T ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 'FreeBSD 15.2 + Clang (Deb, x86_64)'
+            release: '15.2'
+          - name: 'FreeBSD 14.5 + Clang (Deb, x86_64)'
+            release: '14.5'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Clone Cyclone DDS
+        run: git clone --depth 1 --branch master https://github.com/eclipse-cyclonedds/cyclonedds.git
+      - name: Build and test in a virtual machine
+        uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
+        with:
+          release: ${{ matrix.release }}
+          usesh: true
+          prepare: pkg install -y cmake-core googletest
+          run: |
+            set -e
+            cmake -S cyclonedds -B cyclonedds/build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_INSTALL_PREFIX="$PWD/cyclonedds/build/install" -DENABLE_SSL=off -DENABLE_SECURITY=off
+            cmake --build cyclonedds/build --parallel 4 --target install
+            cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$PWD/cyclonedds/build/install" -DBUILD_TESTING=on -DBUILD_EXAMPLES=on -DWERROR=on
+            cmake --build build --parallel 4 -- -k
+            cd build
+            ctest --output-on-failure
+
+  freertos:
+    name: B&T ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 'FreeRTOS 10.6 + lwIP (Deb, QEMU Cortex-M7)'
+            version: V10.6.2
+          - name: 'FreeRTOS 11.3 LTS + lwIP (Deb, QEMU Cortex-M7)'
+            version: V11.3.1
+    env:
+      CXX_DIR: ${{ github.workspace }}
+      CYCLONEDDS_DIR: ${{ github.workspace }}/cyclonedds
+      FREERTOS_DIR: ${{ github.workspace }}/freertos
+      LWIP_DIR: ${{ github.workspace }}/lwip
+      GTEST_DIR: ${{ github.workspace }}/googletest
+      IDLCXX_LIBRARY: ${{ github.workspace }}/host/lib/libcycloneddsidlcxx.so
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Clone dependencies
+        run: |
+          git clone --depth 1 --branch master https://github.com/eclipse-cyclonedds/cyclonedds.git
+          git clone --depth 1 --branch ${{ matrix.version }} https://github.com/FreeRTOS/FreeRTOS-Kernel.git freertos
+          git clone --depth 1 --branch STABLE-2_2_1_RELEASE https://github.com/lwip-tcpip/lwip.git
+          git clone --depth 1 --branch v1.14.0 https://github.com/google/googletest.git
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi picolibc-arm-none-eabi libstdc++-arm-none-eabi-picolibc qemu-system-arm
+      - name: Build IDL compiler
+        run: &build_idlc |
+          cmake -S "$CYCLONEDDS_DIR" -B build-host/cyclonedds -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/host" -DENABLE_SSL=off -DENABLE_SECURITY=off -DBUILD_DDSPERF=off
+          cmake --build build-host/cyclonedds --parallel 4 --target install
+          cmake -S "$CXX_DIR" -B build-host/cyclonedds-cxx -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/host" -DCMAKE_PREFIX_PATH="$PWD/host" -DBUILD_DDSLIB=off
+          cmake --build build-host/cyclonedds-cxx --parallel 4 --target install
+          echo "$PWD/host/bin" >> "$GITHUB_PATH"
+      - name: Build Cyclone DDS
+        run: |
+          cmake -S cyclonedds -B cyclonedds/build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_INSTALL_PREFIX="$PWD/cyclonedds/build/install" -DCMAKE_TOOLCHAIN_FILE="$PWD/ports/freertos-lwip/arm-none-eabi.cmake" -DWITH_FREERTOS=on -DWITH_LWIP=on -DBUILD_SHARED_LIBS=off -DBUILD_IDLC=off -DBUILD_DDSPERF=off -DBUILD_DYNTYPELIB=off -DBUILD_XMLTYPE=off -DENABLE_SSL=off -DENABLE_SECURITY=off -DENABLE_ICEORYX=off
+          cmake --build cyclonedds/build --parallel 4 --target install
+      - name: Build Cyclone DDS C++
+        run: |
+          cmake -S ports/freertos-lwip -B build -DCMAKE_BUILD_TYPE=Debug -DWERROR=on -DCMAKE_TOOLCHAIN_FILE="$PWD/ports/freertos-lwip/arm-none-eabi.cmake" -DCycloneDDS_DIR="$PWD/cyclonedds/build/install/lib/cmake/CycloneDDS"
+          cmake --build build --parallel 4
+      - name: Run tests in QEMU
+        timeout-minutes: 5
+        run: |
+          qemu-system-arm -M mps2-an500 -nographic -semihosting -kernel build/ddscxx_tests_freertos
+
+  zephyr:
+    name: ${{ matrix.testing && 'B&T' || 'Build' }} ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 'Zephyr 3.6 (Deb, Cortex-R52)'
+            version: v3.6.0
+            board: s32z270dc2_rtu0_r52
+          - name: 'Zephyr 3.7 LTS (Deb, Cortex-R52)'
+            version: v3.7.2
+            board: s32z2xxdc2/s32z270/rtu0
+          - name: 'Zephyr 4.5 (Deb, Cortex-R52)'
+            version: v4.5.1
+            board: s32z2xxdc2/s32z270/rtu0
+          - name: 'Zephyr 3.6 (Deb, QEMU x86)'
+            version: v3.6.0
+            board: qemu_x86
+            toolchain: x86_64-zephyr-elf
+            testing: true
+          - name: 'Zephyr 3.7 LTS (Deb, QEMU x86)'
+            version: v3.7.2
+            board: qemu_x86
+            toolchain: x86_64-zephyr-elf
+            testing: true
+          - name: 'Zephyr 4.4 (Deb, QEMU x86)'
+            version: v4.4.3
+            board: qemu_x86
+            toolchain: x86_64-zephyr-elf
+            testing: true
+          - name: 'Zephyr 4.5 (Deb, QEMU x86)'
+            version: v4.5.1
+            board: qemu_x86
+            toolchain: x86_64-zephyr-elf
+            testing: true
+    env:
+      CXX_DIR: ${{ github.workspace }}/cyclonedds-cxx
+      CYCLONEDDS_DIR: ${{ github.workspace }}/cyclonedds
+      GTEST_DIR: ${{ github.workspace }}/googletest
+      IDLCXX_LIBRARY: ${{ github.workspace }}/host/lib/libcycloneddsidlcxx.so
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          path: cyclonedds-cxx
+      - name: Clone dependencies
+        run: |
+          git clone --depth 1 --branch master https://github.com/eclipse-cyclonedds/cyclonedds.git
+          git clone --depth 1 --branch v1.14.0 https://github.com/google/googletest.git
+          sed -i 's/revision:.*/revision: ${{ matrix.version }}/' cyclonedds/ports/zephyr/west.yml
+      - name: Install Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Set up Zephyr
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40 # v1.0.17
+        with:
+          app-path: cyclonedds
+          manifest-file-name: ports/zephyr/west.yml
+          toolchains: ${{ matrix.toolchain || 'arm-zephyr-eabi' }}
+          enable-ccache: false
+      - name: Build IDL compiler
+        run: *build_idlc
+      - name: Build
+        working-directory: cyclonedds-cxx/ports/zephyr
+        run: |
+          west build -b ${{ matrix.board }} . -- -DWERROR=on -DBUILD_TESTS=${{ matrix.testing && 'on' || 'off' }}
+      - name: Run tests in QEMU
+        if: matrix.testing
+        working-directory: cyclonedds-cxx/ports/zephyr
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          # The exit code of QEMU is never 0
+          west build -t run | tee qemu.log || true
+          grep -q 'PROJECT EXECUTION SUCCESSFUL' qemu.log

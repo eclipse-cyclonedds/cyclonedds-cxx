@@ -39,6 +39,24 @@ const ::dds::core::policy::UserData& TParticipantBuiltinTopicData<D>::user_data(
     return this->delegate().user_data();
 }
 
+template <typename D>
+const ::dds::core::policy::Property& TParticipantBuiltinTopicData<D>::property() const
+{
+    return this->delegate().property();
+}
+
+template <typename D>
+const ::dds::core::policy::BinaryProperty& TParticipantBuiltinTopicData<D>::binary_property() const
+{
+    return this->delegate().binary_property();
+}
+
+template <typename D>
+const ::dds::core::policy::EntityName& TParticipantBuiltinTopicData<D>::entity_name() const
+{
+    return this->delegate().entity_name();
+}
+
 //TTopicBuiltinTopicData
 template <typename D>
 const dds::topic::BuiltinTopicKey& TTopicBuiltinTopicData<D>::key() const
@@ -215,6 +233,24 @@ template <typename D>
 const ::dds::core::policy::UserData& TPublicationBuiltinTopicData<D>::user_data() const
 {
     return this->delegate().user_data();
+}
+
+template <typename D>
+const ::dds::core::policy::Property& TPublicationBuiltinTopicData<D>::property() const
+{
+    return this->delegate().property();
+}
+
+template <typename D>
+const ::dds::core::policy::BinaryProperty& TPublicationBuiltinTopicData<D>::binary_property() const
+{
+    return this->delegate().binary_property();
+}
+
+template <typename D>
+const ::dds::core::policy::EntityName& TPublicationBuiltinTopicData<D>::entity_name() const
+{
+    return this->delegate().entity_name();
 }
 
 template <typename D>

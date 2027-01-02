@@ -10,7 +10,7 @@
 # SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 #
 cmake_minimum_required(VERSION 3.16)
-project(CycloneDDS-CXX VERSION 0.11.0 LANGUAGES C CXX)
+project(CycloneDDS-CXX VERSION 11.1.1 LANGUAGES C CXX)
 
 set(CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake/Modules")
 set(CMAKE_CXX_STANDARD 11)
@@ -103,6 +103,10 @@ option(BUILD_IDLLIB "Build IDL preprocessor lib" ${not_crosscompiling})
 
 if(NOT BUILD_DDSLIB AND NOT BUILD_IDLLIB)
   message(FATAL_ERROR "Nothing to build. At least one of the options BUILD_DDSLIB and/or BUILD_IDLLIB must be ON.")
+endif()
+
+if(MSVC)
+  option(INSTALL_PDB "Install PDB files next to DLLs." ${BUILD_SHARED_LIBS})
 endif()
 
 # Make it easy to enable MSVC, Clang's/gcc's analyzers

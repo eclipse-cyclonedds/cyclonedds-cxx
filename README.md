@@ -13,9 +13,9 @@ tier-1 middleware for the Robot Operating System [ROS 2][6].
 [5]: https://github.com/EclipseFdn/iot.eclipse.org/issues/new?template=adopter_request.md
 [6]: https://index.ros.org/doc/ros2/
 
-[![Build Status](https://dev.azure.com/eclipse-cyclonedds/cyclonedds-cxx/_apis/build/status/Pull%20requests?branchName=master)](https://dev.azure.com/eclipse-cyclonedds/cyclonedds-cxx/_build/latest?definitionId=4&branchName=master)
+[![Build Status](https://github.com/eclipse-cyclonedds/cyclonedds-cxx/actions/workflows/build-test.yml/badge.svg?branch=master)](https://github.com/eclipse-cyclonedds/cyclonedds-cxx/actions/workflows/build-test.yml?query=branch%3Amaster)
 [![Coverity Status](https://scan.coverity.com/projects/21579/badge.svg)](https://scan.coverity.com/projects/eclipse-cyclonedds-cyclonedds-cxx)
-[![Codecov](https://codecov.io/gh/eclipse-cyclonedds/cyclonedds-cxx/branch/master/graphs/badge.svg?branch=master)](https://codecov.io/github/eclipse-cyclonedds/cyclonedds-cxx?branch=master)
+[![Code Coverage](https://codecov.io/gh/eclipse-cyclonedds/cyclonedds-cxx/graph/badge.svg)](https://codecov.io/github/eclipse-cyclonedds/cyclonedds-cxx)
 [![License](https://img.shields.io/badge/License-EPL%202.0-blue)](https://choosealicense.com/licenses/epl-2.0/)
 [![License](https://img.shields.io/badge/License-EDL%201.0-blue)](https://choosealicense.com/licenses/edl-1.0/)
 
@@ -47,6 +47,8 @@ To obtain the C++ binding for Cyclone DDS, do
 Depending on whether you want to develop applications using the C++ binding
 for Cyclone DDS or contribute to it you can follow different procedures.
 
+For FreeRTOS and Zephyr see [ports](ports/README.md).
+
 ### Build configuration
 
 There are some configuration options specified using CMake defines in addition to the standard options like `CMAKE_BUILD_TYPE`:
@@ -61,6 +63,7 @@ There are some configuration options specified using CMake defines in addition t
 * `-DENABLE_TOPIC_DISCOVERY=YES`: to enable topic discovery support
 * `-DENABLE_COVERAGE=YES`: to enable coverage build
 * `-DENABLE_QOS_PROVIDER=YES`: to enable qos provider support
+* `-DINSTALL_PDB=OFF`: to disable installation of msvc pdb files
 
 ### For application developers
 

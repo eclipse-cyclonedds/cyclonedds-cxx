@@ -344,6 +344,31 @@ write_typedef_streaming_functions(
 static idl_retcode_t
 write_constructed_type_streaming_functions(
   struct streams* streams,
+  const idl_type_spec_t* type_spec,
+  const char* accessor,
+  const char* read_accessor)
+{
+  char *type = NULL;
+  static const char* fmt =
+    "      {\n"
+    "        const auto *subprops = prop->first_member ? prop : get_type_props<%1$s>().data();\n"
+    "        if (!{T}(streamer, %2$s, subprops))\n"
+    "          return false;\n"
+    "      }\n";
+
+  if (IDL_PRINTA(&type, get_cpp11_fully_scoped_name, type_spec, streams->generator) < 0)
+    return IDL_RETCODE_NO_MEMORY;
+
+  if (multi_putf(streams, CONST, fmt, type, accessor)
+   || multi_putf(streams, READ, fmt, type, read_accessor))
+    return IDL_RETCODE_NO_MEMORY;
+
+  return IDL_RETCODE_OK;
+}
+
+static idl_retcode_t
+write_union_streaming_functions(
+  struct streams* streams,
   const char* accessor,
   const char* read_accessor)
 {
@@ -415,8 +440,10 @@ write_streaming_functions(
     return write_streaming_functions(streams, idl_type_spec(type_spec), accessor, read_accessor, loc);
   } else if (idl_is_string(type_spec)) {
     return write_string_streaming_functions(streams, type_spec, accessor, read_accessor);
-  } else if (idl_is_union(type_spec) || idl_is_struct(type_spec)) {
-    return write_constructed_type_streaming_functions(streams, accessor, read_accessor);
+  } else if (idl_is_struct(type_spec)) {
+    return write_constructed_type_streaming_functions(streams, type_spec, accessor, read_accessor);
+  } else if (idl_is_union(type_spec)) {
+    return write_union_streaming_functions(streams, accessor, read_accessor);
   } else {
     return write_base_type_streaming_functions(streams, type_spec, accessor, read_accessor, loc);
   }
@@ -430,6 +457,43 @@ unroll_sequence(const idl_pstate_t* pstate,
   const char* accessor,
   const char* read_accessor,
   instance_location_t loc);
+
+static bool
+struct_has_keys(const idl_struct_t *str)
+{
+  for (const idl_member_t *mem = str->members; mem; mem = idl_next(mem)) {
+    if (mem->key.value)
+      return true;
+  }
+  return str->inherit_spec && struct_has_keys(str->inherit_spec->base);
+}
+
+/* Whether an instance of type_spec may take up no bytes at all in the
+   serialized data (including key-only serialization), i.e. it is a struct
+   without any (key) members that are guaranteed to be present and take up
+   at least one byte. */
+static bool
+may_be_empty_in_stream(const idl_type_spec_t *type_spec)
+{
+  type_spec = idl_strip(type_spec, IDL_STRIP_ALIASES | IDL_STRIP_ALIASES_ARRAY | IDL_STRIP_FORWARD);
+  if (type_spec == NULL)
+    return true;
+  if (!idl_is_struct(type_spec))
+    return false;
+
+  const idl_struct_t *str = (const idl_struct_t *)type_spec;
+  if (str->inherit_spec && !may_be_empty_in_stream(str->inherit_spec->base))
+    return false;
+  const bool keyed = struct_has_keys(str);
+  for (const idl_member_t *mem = str->members; mem; mem = idl_next(mem)) {
+    if ((!keyed || mem->key.value)
+     && !idl_is_optional((const idl_node_t *)mem)
+     && !idl_is_external((const idl_node_t *)mem)
+     && !may_be_empty_in_stream(mem->type_spec))
+      return false;
+  }
+  return true;
+}
 
 static idl_retcode_t
 sequence_writes(const idl_pstate_t* pstate,
@@ -522,6 +586,11 @@ unroll_sequence(const idl_pstate_t* pstate,
   static const char* fmt2 =
     "      if (!{T}(streamer, se_%1$u))\n"
     "        return false;\n";
+  /* every element takes at least one byte, so a length exceeding the remaining
+     data is invalid and must be rejected before allocating the elements */
+  static const char* available_check =
+    "      if (!streamer.bytes_available(se_%1$u))\n"
+    "        return false;\n";
   static const char* rfmt =
     "      %1$s.resize(se_%2$u);\n";
   static const char* mfmt =
@@ -535,8 +604,10 @@ unroll_sequence(const idl_pstate_t* pstate,
   if (multi_putf(streams, READ, fmt1, depth, read_accessor)
    || multi_putf(streams, (WRITE | MOVE), fmt1, depth, accessor)
    || multi_putf(streams, MAX, mfmt, depth, maximum)
-   || (maximum && multi_putf(streams, NOMAX, length_check, depth, maximum))
+   || (maximum && multi_putf(streams, (WRITE | MOVE), length_check, depth, maximum))
    || multi_putf(streams, ALL, fmt2, depth)
+   || (maximum && multi_putf(streams, READ, length_check, depth, maximum))
+   || (!may_be_empty_in_stream(seq->type_spec) && multi_putf(streams, READ, available_check, depth))
    || multi_putf(streams, READ, rfmt, read_accessor, depth))
     return IDL_RETCODE_NO_MEMORY;
 
@@ -671,11 +742,80 @@ process_entity(
     return IDL_RETCODE_OK;
 }
 
+static bool
+type_in_visit_stack(
+  const idl_type_spec_t *type_spec,
+  const idl_type_spec_t **visited,
+  size_t nvisited)
+{
+  for (size_t i = 0; i < nvisited; i++) {
+    if (visited[i] == type_spec)
+      return true;
+  }
+
+  return false;
+}
+
+static bool
+type_references_type_impl(
+  const idl_type_spec_t *type_spec,
+  const idl_type_spec_t *target,
+  const idl_type_spec_t **visited,
+  size_t *nvisited,
+  size_t visited_max)
+{
+  type_spec = idl_strip(type_spec, IDL_STRIP_ALIASES | IDL_STRIP_FORWARD);
+  target = idl_strip(target, IDL_STRIP_ALIASES | IDL_STRIP_FORWARD);
+
+  if (!type_spec || !target)
+    return false;
+  if (type_spec == target)
+    return true;
+  if (type_in_visit_stack(type_spec, visited, *nvisited))
+    return false;
+  /* Prefer a finite property table if the type graph is unexpectedly deep. */
+  if (*nvisited >= visited_max)
+    return true;
+
+  visited[(*nvisited)++] = type_spec;
+
+  if (idl_is_sequence(type_spec)) {
+    const idl_sequence_t *seq = (const idl_sequence_t *)type_spec;
+    return type_references_type_impl(seq->type_spec, target, visited, nvisited, visited_max);
+  } else if (idl_is_struct(type_spec)) {
+    const idl_struct_t *_struct = (const idl_struct_t *)type_spec;
+    if (_struct->inherit_spec &&
+        type_references_type_impl(_struct->inherit_spec->base, target, visited, nvisited, visited_max))
+      return true;
+
+    const idl_member_t *member = NULL;
+    IDL_FOREACH(member, _struct->members) {
+      if (type_references_type_impl(member->type_spec, target, visited, nvisited, visited_max))
+        return true;
+    }
+  }
+
+  return false;
+}
+
+static bool
+type_references_type(
+  const idl_type_spec_t *type_spec,
+  const idl_type_spec_t *target)
+{
+  const idl_type_spec_t *visited[IDLCXX_TYPE_VISIT_LIMIT];
+  size_t nvisited = 0;
+
+  return type_references_type_impl(
+    type_spec, target, visited, &nvisited, IDLCXX_TYPE_VISIT_LIMIT);
+}
+
 static idl_retcode_t
 generate_member_properties(
   const idl_type_spec_t *type_spec,
   const idl_declarator_t *decl,
-  struct streams *streams)
+  struct streams *streams,
+  const idl_struct_t *current_struct)
 {
   bool reset_bit_bound = false;
   while (idl_is_alias(type_spec) || idl_is_sequence(type_spec)) {
@@ -725,6 +865,7 @@ generate_member_properties(
   }
 
   if (idl_is_struct(type_spec) &&
+      !type_references_type(type_spec, current_struct) &&
       putf(&streams->props, "  entity_properties_t::append_struct_contents(props, get_type_props<%1$s>());  //internal contents of ::%2$s\n", type, idl_identifier(decl)))
     return IDL_RETCODE_NO_MEMORY;
 
@@ -754,7 +895,7 @@ generate_struct_properties(
     IDL_FOREACH(_member, base->members) {
       const idl_declarator_t *decl = NULL;
       IDL_FOREACH(decl, _member->declarators) {
-        if (generate_member_properties(_member->type_spec, decl, streams))
+        if (generate_member_properties(_member->type_spec, decl, streams, _struct))
           return IDL_RETCODE_NO_MEMORY;
       }
     }
@@ -1115,15 +1256,30 @@ print_constructed_type_open(struct streams *streams, const idl_node_t *node)
   return IDL_RETCODE_OK;
 }
 
+/* Whether a struct or any of its bases has members, i.e. whether the generated
+   member switch has any case labels. */
+static bool
+struct_has_members(const idl_struct_t *str)
+{
+  for (; str; str = str->inherit_spec ? (const idl_struct_t *)str->inherit_spec->base : NULL) {
+    if (str->members)
+      return true;
+  }
+  return false;
+}
+
 static idl_retcode_t
-print_switchbox_open(struct streams *streams)
+print_switchbox_open(struct streams *streams, bool has_members)
 {
   static const char *fmt =
     "  auto prop = streamer.first_entity(props);\n"
-    "  while (prop) {\n"
+    "  while (prop) {\n";
+  /* an empty switch statement is a warning (C4060) with MSVC */
+  static const char *sfmt =
     "    switch (prop->m_id) {\n";
 
-  if (multi_putf(streams, ALL, fmt))
+  if (multi_putf(streams, ALL, fmt)
+   || (has_members && multi_putf(streams, ALL, sfmt)))
     return IDL_RETCODE_NO_MEMORY;
 
   return IDL_RETCODE_OK;
@@ -1169,14 +1325,16 @@ print_constructed_type_close(
 }
 
 static idl_retcode_t
-print_switchbox_close(struct streams *streams)
+print_switchbox_close(struct streams *streams, bool has_members)
 {
+  static const char *sfmt =
+    "    }\n";
   static const char *fmt =
-    "    }\n"
     "    prop = streamer.next_entity(prop);\n"
     "  }\n";
 
-  if (multi_putf(streams, ALL, fmt))
+  if ((has_members && multi_putf(streams, ALL, sfmt))
+   || multi_putf(streams, ALL, fmt))
     return IDL_RETCODE_NO_MEMORY;
 
   return IDL_RETCODE_OK;
@@ -1259,7 +1417,7 @@ process_struct(
     return IDL_RETCODE_NO_MEMORY;
 
   if (revisit) {
-    if (print_switchbox_close(user_data)
+    if (print_switchbox_close(user_data, struct_has_members(node))
      || print_constructed_type_close(user_data, node)
      || (!is_nested(node) && print_entry_point_functions(streams, fullname)))
       return IDL_RETCODE_NO_MEMORY;
@@ -1269,7 +1427,7 @@ process_struct(
 
     idl_retcode_t ret = IDL_RETCODE_OK;
     if ((ret = print_constructed_type_open(user_data, node))
-     || (ret = print_switchbox_open(user_data))
+     || (ret = print_switchbox_open(user_data, struct_has_members(node)))
      || (ret = process_struct_contents(pstate, revisit, path, node, streams)))
       return ret;
 
@@ -1452,11 +1610,11 @@ process_enum(
   struct generator *gen = str->generator;
   const idl_enum_t *_enum = (const idl_enum_t *)node;
   const idl_enumerator_t *enumerator;
-  uint32_t value;
+  int32_t value;
   const char *enum_name = NULL;
   idl_retcode_t ret = IDL_RETCODE_OK;
-  uint32_t *already_encountered = NULL,
-           n = 0;
+  int32_t *already_encountered = NULL;
+  uint32_t n = 0;
 
   (void)pstate;
   (void)revisit;
@@ -1480,7 +1638,7 @@ process_enum(
     n++;
   }
 
-  if (n && !(already_encountered = malloc(sizeof(uint32_t)*n)))
+  if (n && !(already_encountered = malloc(sizeof(*already_encountered)*n)))
     return IDL_RETCODE_NO_MEMORY;
 
   n = 0;
@@ -1500,7 +1658,7 @@ process_enum(
 
     already_encountered[n++] = value;
 
-    if (putf(&str->props, "    %scase %"PRIu32":\n"
+    if (putf(&str->props, "    %scase %"PRId32":\n"
                           "    return %s::%s;\n"
                           "    break;\n",
                           enumerator == _enum->default_enumerator ? "default:\n    " : "",

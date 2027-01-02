@@ -15,6 +15,10 @@
 #include "dds/ddsrt/string.h"
 #include "dds/ddsrt/io.h"
 
+#define QOS_DATA_REPRESENTATION_XCDR1 "XCDR1"
+#define QOS_DATA_REPRESENTATION_XCDR2 "XCDR2"
+#define QOS_DATA_REPRESENTATION_XML   "XML"
+
 #define QOS_LENGTH_UNLIMITED       "LENGTH_UNLIMITED"
 #define QOS_DURATION_INFINITY      "DURATION_INFINITY"
 #define QOS_DURATION_INFINITY_SEC  "DURATION_INFINITE_SEC"
@@ -90,8 +94,16 @@
   "<ownership_strength><value>%d</value></ownership_strength>"
 #define QOS_PARTITION_ELEMENT \
   "<element>%s</element>"
+#define QOS_PARTITION_NAME \
+  "<name>%s</name>"
 #define QOS_POLIC_PARTITION_FMT \
-  "<partition><name>%s</name></partition>"
+  "<partition>%s</partition>"
+#define QOS_DATA_REPRESENTATION_ELEMENT \
+  "<element>%s</element>"
+#define QOS_DATA_REPRESENTATION_ID \
+  "<id>%s</id>"
+#define QOS_POLICY_DATAREPRESENTATION_FMT \
+  "<data_representation>%s</data_representation>"
 #define QOS_ACCESS_SCOPE_KIND(ask) \
   "<access_scope>" #ask "</access_scope>"
 #define QOS_COHERENT_ACCESS(ca) \
@@ -130,6 +142,11 @@
   "<writer_data_lifecycle>" \
     "<autodispose_unregistered_instances>" #aui "</autodispose_unregistered_instances>" \
   "</writer_data_lifecycle>"
+#define QOS_BATCH_UPDATES(v) \
+  "<batch_updates>"#v"</batch_updates>"
+#define QOS_POLICY_WRITERBATCHING_FMT \
+  "<writer_batching>%s</writer_batching>"
+
 
 
 
@@ -173,7 +190,7 @@ constexpr static const unsigned char base64_etable[64] = {
 
 static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsigned char **buff)
 {
-  uint32_t act_len = (sz * 4U/3U); 
+  uint32_t act_len = (sz * 4U/3U);
   uint32_t buff_len = (act_len % 4U) != 0u? ((act_len / 4U + 1U)*4U): act_len;
   *buff =  static_cast<unsigned char *>(ddsrt_malloc(buff_len));
   (void) memset (*buff, '=', buff_len);
@@ -311,45 +328,43 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
       if ((ignore_ent || (kind == DDS_PARTICIPANT_QOS || kind == DDS_PUBLISHER_QOS || kind == DDS_SUBSCRIBER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_ADLINK_ENTITY_FACTORY)
       {
-        char *entity_factory;
-        if (qos->entity_factory.autoenable_created_entities == 0)
-          ret = ddsrt_asprintf(&entity_factory, "%s", QOS_POLICY_ENTITYFACTORY_FMT(false));
-        else
+        // Only true allowed in XML, otherwise sysdef validation fails
+        if (qos->entity_factory.autoenable_created_entities != 0)
+        {
+          char *entity_factory;
           ret = ddsrt_asprintf(&entity_factory, "%s", QOS_POLICY_ENTITYFACTORY_FMT(true));
-        CHECK_RET_OK(ret);
-        char *tmp = sysdef_qos;
-        ret = ddsrt_asprintf(&sysdef_qos,   QOS_FORMAT  "%s\n" QOS_FORMAT "%s", sysdef_qos, entity_factory);
-        ddsrt_free(tmp);
-        ddsrt_free(entity_factory);
-        *validate_mask |= DDSI_QP_ADLINK_ENTITY_FACTORY;
+          CHECK_RET_OK(ret);
+          char *tmp = sysdef_qos;
+          ret = ddsrt_asprintf(&sysdef_qos, QOS_FORMAT "%s\n" QOS_FORMAT "%s", sysdef_qos, entity_factory);
+          ddsrt_free(tmp);
+          ddsrt_free(entity_factory);
+          *validate_mask |= DDSI_QP_ADLINK_ENTITY_FACTORY;
+        }
       }
       if ((ignore_ent || (kind == DDS_PUBLISHER_QOS || kind == DDS_SUBSCRIBER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_GROUP_DATA)
       {
-        if (qos->group_data.length > 0)
-        {
-          unsigned char *data_buff;
-          size_t len = b64_encode(qos->group_data.value, qos->group_data.length, &data_buff);
+        unsigned char *data_buff;
+        size_t len = b64_encode(qos->group_data.value, qos->group_data.length, &data_buff);
 
-          char *data = ddsrt_strdup("");
-          for (uint32_t i = 0; i < len; i++) {
-            char *tmp = data;
-            ret = ddsrt_asprintf(&data, "%s%c", data, data_buff[i]);
-            ddsrt_free(tmp);
-            CHECK_RET_OK(ret);
-          }
-
-          char *group_data;
-          ret = ddsrt_asprintf(&group_data, QOS_POLICY_GOUPDATA_FMT, data);
-          ddsrt_free(data_buff);
-          ddsrt_free(data);
-          CHECK_RET_OK(ret);
-          char *tmp = sysdef_qos;
-          ret = ddsrt_asprintf(&sysdef_qos,   QOS_FORMAT  "%s\n" QOS_FORMAT "%s", sysdef_qos, group_data);
+        char *data = ddsrt_strdup("");
+        for (uint32_t i = 0; i < len; i++) {
+          char *tmp = data;
+          ret = ddsrt_asprintf(&data, "%s%c", data, data_buff[i]);
           ddsrt_free(tmp);
-          ddsrt_free(group_data);
-          *validate_mask |= DDSI_QP_GROUP_DATA;
+          CHECK_RET_OK(ret);
         }
+
+        char *group_data;
+        ret = ddsrt_asprintf(&group_data, QOS_POLICY_GOUPDATA_FMT, data);
+        ddsrt_free(data_buff);
+        ddsrt_free(data);
+        CHECK_RET_OK(ret);
+        char *tmp = sysdef_qos;
+        ret = ddsrt_asprintf(&sysdef_qos, QOS_FORMAT"%s\n" QOS_FORMAT "%s", sysdef_qos, group_data);
+        ddsrt_free(tmp);
+        ddsrt_free(group_data);
+        *validate_mask |= DDSI_QP_GROUP_DATA;
       }
       if ((ignore_ent || (kind == DDS_TOPIC_QOS || kind == DDS_READER_QOS || kind == DDS_WRITER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_HISTORY)
@@ -419,6 +434,42 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
         ddsrt_free(tmp);
         ddsrt_free(lifespan);
         *validate_mask |= DDSI_QP_LIFESPAN;
+      }
+      if ((ignore_ent || (kind == DDS_TOPIC_QOS || kind == DDS_WRITER_QOS || kind == DDS_READER_QOS)) &&
+          (ret >= 0) && qos->present & DDSI_QP_DATA_REPRESENTATION)
+      {
+        char *dr_elems = ddsrt_strdup("");
+        for (uint32_t i = 0; i < qos->data_representation.value.n; i++) {
+          char *tmp = dr_elems;
+          char *id = NULL;
+          switch (qos->data_representation.value.ids[i])
+          {
+            case DDS_DATA_REPRESENTATION_XCDR1: id = const_cast<char *>(QOS_DATA_REPRESENTATION_XCDR1); break;
+            case DDS_DATA_REPRESENTATION_XCDR2: id = const_cast<char *>(QOS_DATA_REPRESENTATION_XCDR2); break;
+            case DDS_DATA_REPRESENTATION_XML:   id = const_cast<char *>(QOS_DATA_REPRESENTATION_XML); break;
+          }
+          ret = ddsrt_asprintf(&dr_elems, "%s" QOS_DATA_REPRESENTATION_ELEMENT, dr_elems, id);
+          CHECK_RET_OK(ret);
+          ddsrt_free (tmp);
+        }
+        CHECK_RET_OK(ret);
+        char *dr_ids = ddsrt_strdup("");
+        if (qos->data_representation.value.n > 0) {
+          char *tmp = dr_ids;
+          ret = ddsrt_asprintf(&dr_ids, QOS_DATA_REPRESENTATION_ID, dr_elems);
+          CHECK_RET_OK(ret);
+          ddsrt_free (tmp);
+        }
+        ddsrt_free (dr_elems);
+        char *dr;
+        ret = ddsrt_asprintf(&dr, QOS_POLICY_DATAREPRESENTATION_FMT, dr_ids);
+        CHECK_RET_OK(ret);
+        ddsrt_free (dr_ids);
+        char *tmp = sysdef_qos;
+        ret = ddsrt_asprintf(&sysdef_qos, QOS_FORMAT"%s\n" QOS_FORMAT "%s", sysdef_qos, dr);
+        ddsrt_free(tmp);
+        ddsrt_free(dr);
+        *validate_mask |= DDSI_QP_DATA_REPRESENTATION;
       }
       if ((ignore_ent || (kind != DDS_PUBLISHER_QOS && kind != DDS_SUBSCRIBER_QOS && kind != DDS_PARTICIPANT_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_LIVELINESS)
@@ -490,26 +541,31 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
       if ((ignore_ent || (kind == DDS_PUBLISHER_QOS || kind == DDS_SUBSCRIBER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_PARTITION)
       {
-        if (qos->partition.n > 0)
-        {
-          char *part_elems = ddsrt_strdup("");
-          for (uint32_t i = 0; i < qos->partition.n; i++) {
-            char *tmp = part_elems;
-            ret = ddsrt_asprintf(&part_elems, "%s" QOS_PARTITION_ELEMENT, part_elems, qos->partition.strs[i]);
-            CHECK_RET_OK(ret);
-            ddsrt_free(tmp);
-          }
+        char *part_elems = ddsrt_strdup("");
+        for (uint32_t i = 0; i < qos->partition.n; i++) {
+          char *tmp = part_elems;
+          ret = ddsrt_asprintf(&part_elems, "%s" QOS_PARTITION_ELEMENT, part_elems, qos->partition.strs[i]);
           CHECK_RET_OK(ret);
-          char *partition;
-          ret = ddsrt_asprintf(&partition, QOS_POLIC_PARTITION_FMT, part_elems);
-          ddsrt_free(part_elems);
-          CHECK_RET_OK(ret);
-          char *tmp = sysdef_qos;
-          ret = ddsrt_asprintf(&sysdef_qos,   QOS_FORMAT  "%s\n" QOS_FORMAT "%s", sysdef_qos, partition);
           ddsrt_free(tmp);
-          ddsrt_free(partition);
-          *validate_mask |= DDSI_QP_PARTITION;
         }
+        CHECK_RET_OK(ret);
+        char *part_names = ddsrt_strdup("");
+        if (qos->partition.n > 0) {
+          char *tmp = part_names;
+          ret = ddsrt_asprintf(&part_names, QOS_PARTITION_NAME, part_elems);
+          CHECK_RET_OK(ret);
+          ddsrt_free (tmp);
+        }
+        ddsrt_free(part_elems);
+        char *partition;
+        ret = ddsrt_asprintf(&partition, QOS_POLIC_PARTITION_FMT, part_names);
+        ddsrt_free (part_names);
+        CHECK_RET_OK(ret);
+        char *tmp = sysdef_qos;
+        ret = ddsrt_asprintf(&sysdef_qos, QOS_FORMAT"%s\n" QOS_FORMAT "%s", sysdef_qos, partition);
+        ddsrt_free(tmp);
+        ddsrt_free(partition);
+        *validate_mask |= DDSI_QP_PARTITION;
       }
       if ((ignore_ent || (kind == DDS_PUBLISHER_QOS || kind == DDS_SUBSCRIBER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_PRESENTATION)
@@ -635,29 +691,27 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
       if ((ignore_ent || (kind == DDS_TOPIC_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_TOPIC_DATA)
       {
-        if (qos->topic_data.length > 0)
-        {
-          unsigned char *data_buff;
-          size_t len = b64_encode(qos->topic_data.value, qos->topic_data.length, &data_buff);
+        unsigned char *data_buff;
+        size_t len = b64_encode(qos->topic_data.value, qos->topic_data.length, &data_buff);
 
-          char *data = ddsrt_strdup("");
-          for (uint32_t i = 0; i < len; i++) {
-            char *tmp = data;
-            ret = ddsrt_asprintf(&data, "%s%c", data, data_buff[i]);
-            ddsrt_free(tmp);
-            CHECK_RET_OK(ret);
-          }
-          char *topic_data;
-          ret = ddsrt_asprintf(&topic_data, QOS_POLICY_TOPICDATA_FMT, data);
-          ddsrt_free(data_buff);
-          ddsrt_free(data);
-          CHECK_RET_OK(ret);
-          char *tmp = sysdef_qos;
-          ret = ddsrt_asprintf(&sysdef_qos,   QOS_FORMAT  "%s\n" QOS_FORMAT "%s", sysdef_qos, topic_data);
+        char *data = ddsrt_strdup("");
+        for (uint32_t i = 0; i < len; i++) {
+          char *tmp = data;
+          ret = ddsrt_asprintf(&data, "%s%c", data, data_buff[i]);
           ddsrt_free(tmp);
-          ddsrt_free(topic_data);
-          *validate_mask |= DDSI_QP_TOPIC_DATA;
+          CHECK_RET_OK(ret);
         }
+
+        char *topic_data;
+        ret = ddsrt_asprintf(&topic_data, QOS_POLICY_TOPICDATA_FMT, data);
+        ddsrt_free(data_buff);
+        ddsrt_free(data);
+        CHECK_RET_OK(ret);
+        char *tmp = sysdef_qos;
+        ret = ddsrt_asprintf(&sysdef_qos, QOS_FORMAT"%s\n" QOS_FORMAT "%s", sysdef_qos, topic_data);
+        ddsrt_free(tmp);
+        ddsrt_free(topic_data);
+        *validate_mask |= DDSI_QP_TOPIC_DATA;
       }
       if ((ignore_ent || (kind == DDS_TOPIC_QOS || kind == DDS_WRITER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_TRANSPORT_PRIORITY)
@@ -674,29 +728,27 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
       if ((ignore_ent || (kind == DDS_PARTICIPANT_QOS || kind == DDS_READER_QOS || kind == DDS_WRITER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_USER_DATA)
       {
-        if (qos->user_data.length > 0)
-        {
-          unsigned char *data_buff;
-          size_t len = b64_encode(qos->user_data.value, qos->user_data.length, &data_buff);
+        unsigned char *data_buff;
+        size_t len = b64_encode(qos->user_data.value, qos->user_data.length, &data_buff);
 
-          char *data = ddsrt_strdup("");
-          for (uint32_t i = 0; i < len; i++) {
-            char *tmp = data;
-            ret = ddsrt_asprintf(&data, "%s%c", data, data_buff[i]);
-            ddsrt_free(tmp);
-            CHECK_RET_OK(ret);
-          }
-          char *user_data;
-          ret = ddsrt_asprintf(&user_data, QOS_POLICY_USERDATA_FMT, data);
-          ddsrt_free(data_buff);
-          ddsrt_free(data);
-          CHECK_RET_OK(ret);
-          char *tmp = sysdef_qos;
-          ret = ddsrt_asprintf(&sysdef_qos,   QOS_FORMAT  "%s\n" QOS_FORMAT "%s", sysdef_qos, user_data);
+        char *data = ddsrt_strdup("");
+        for (uint32_t i = 0; i < len; i++) {
+          char *tmp = data;
+          ret = ddsrt_asprintf(&data, "%s%c", data, data_buff[i]);
           ddsrt_free(tmp);
-          ddsrt_free(user_data);
-          *validate_mask |= DDSI_QP_USER_DATA;
+          CHECK_RET_OK(ret);
         }
+
+        char *user_data;
+        ret = ddsrt_asprintf(&user_data, QOS_POLICY_USERDATA_FMT, data);
+        ddsrt_free(data_buff);
+        ddsrt_free(data);
+        CHECK_RET_OK(ret);
+        char *tmp = sysdef_qos;
+        ret = ddsrt_asprintf(&sysdef_qos, QOS_FORMAT"%s\n" QOS_FORMAT "%s", sysdef_qos, user_data);
+        ddsrt_free(tmp);
+        ddsrt_free(user_data);
+        *validate_mask |= DDSI_QP_USER_DATA;
       }
       if ((ignore_ent || (kind == DDS_READER_QOS)) &&
           (ret >= 0) && qos->present & DDSI_QP_ADLINK_READER_DATA_LIFECYCLE)
@@ -763,6 +815,27 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
         ddsrt_free(writer_data_lifecycle);
         *validate_mask |= DDSI_QP_ADLINK_WRITER_DATA_LIFECYCLE;
       }
+      if ((ignore_ent || (kind == DDS_WRITER_QOS)) &&
+          (ret >= 0) && qos->present & DDSI_QP_CYCLONE_WRITER_BATCHING)
+      {
+        char *batching_updates;
+        if (qos->writer_batching.batch_updates)
+          ret = ddsrt_asprintf(&batching_updates, "%s", QOS_BATCH_UPDATES(true));
+        else
+          ret = ddsrt_asprintf(&batching_updates, "%s", QOS_BATCH_UPDATES(false));
+        CHECK_RET_OK(ret);
+        char *writer_batching;
+        char *tmp = batching_updates;
+        ret = ddsrt_asprintf(&writer_batching, QOS_POLICY_WRITERBATCHING_FMT, batching_updates);
+        CHECK_RET_OK(ret);
+        ddsrt_free (tmp);
+        tmp = sysdef_qos;
+        ret = ddsrt_asprintf(&sysdef_qos, QOS_FORMAT"%s\n" QOS_FORMAT "%s", sysdef_qos, writer_batching);
+        CHECK_RET_OK(ret);
+        ddsrt_free (tmp);
+        ddsrt_free (writer_batching);
+        *validate_mask |= DDSI_QP_CYCLONE_WRITER_BATCHING;
+      }
 
       *out = sysdef_qos;
     fail:
@@ -771,8 +844,8 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
 
 #undef QOS_FORMAT
 
-    static dds_return_t 
-    get_single_configuration(dds_qos_t *qos, sysdef_qos_conf_t *conf, dds_qos_kind_t kind, char **out_conf, uint64_t *validate_mask)
+    static dds_return_t
+    get_single_configuration(dds_qos_t *qos, sysdef_qos_conf_t *conf, dds_qos_kind_t kind, const char *name, char **out_conf, uint64_t *validate_mask)
     {
       dds_return_t ret = DDS_RETCODE_OK;
       char *qos_conf = NULL;
@@ -783,168 +856,234 @@ static uint32_t b64_encode (const unsigned char *text, const uint32_t sz, unsign
         switch(kind)
         {
           case DDS_PARTICIPANT_QOS:
-            def = DEF(LIB(lib1,PRO(pro00,ENT("%s",domain_participant))));
+            if (name != NULL) def = DEF(LIB(lib1,PRO(pro00,ENT_N(%s,"%s",domainparticipant))));
+            else def = DEF(LIB(lib1,PRO(pro00,ENT("%s",domain_participant))));
             break;
           case DDS_PUBLISHER_QOS:
-            def = DEF(LIB(lib1,PRO(pro00,ENT("%s",publisher))));
+            if (name != NULL) def = DEF(LIB(lib1,PRO(pro00,ENT_N(%s,"%s",publisher))));
+            else def = DEF(LIB(lib1,PRO(pro00,ENT("%s",publisher))));
             break;
           case DDS_SUBSCRIBER_QOS:
-            def = DEF(LIB(lib1,PRO(pro00,ENT("%s",subscriber))));
+            if (name != NULL) def = DEF(LIB(lib1,PRO(pro00,ENT_N(%s,"%s",subscriber))));
+            else def = DEF(LIB(lib1,PRO(pro00,ENT("%s",subscriber))));
             break;
           case DDS_TOPIC_QOS:
-            def = DEF(LIB(lib1,PRO(pro00,ENT("%s",topic))));
+            if (name != NULL) def = DEF(LIB(lib1,PRO(pro00,ENT_N(%s,"%s",topic))));
+            else def = DEF(LIB(lib1,PRO(pro00,ENT("%s",topic))));
             break;
           case DDS_READER_QOS:
-            def = DEF(LIB(lib1,PRO(pro00,ENT("%s",datareader))));
+            if (name != NULL) def = DEF(LIB(lib1,PRO(pro00,ENT_N(%s,"%s",datareader))));
+            else def = DEF(LIB(lib1,PRO(pro00,ENT("%s",datareader))));
             break;
           case DDS_WRITER_QOS:
-            def = DEF(LIB(lib1,PRO(pro00,ENT("%s",datawriter))));
+            if (name != NULL) def = DEF(LIB(lib1,PRO(pro00,ENT_N(%s,"%s",datawriter))));
+            else def = DEF(LIB(lib1,PRO(pro00,ENT("%s",datawriter))));
             break;
           default:
             ddsrt_free(qos_conf);
             return DDS_RETCODE_ERROR;
         }
-        ret = ddsrt_asprintf(out_conf, def, qos_conf);
+
+        if (name != NULL) ret = ddsrt_asprintf(out_conf, def, name, qos_conf);
+        else ret = ddsrt_asprintf(out_conf, def, qos_conf);
         ddsrt_free(qos_conf);
       }
 
       return ret;
     }
 
+    static dds_qos_t *get_gen_qos(const dds_qos_kind_t kind, QosProvider *qp)
+    {
+      dds::domain::DomainParticipant dp(org::eclipse::cyclonedds::domain::default_id());
+      dds::pub::Publisher pub(dp);
+      dds::sub::Subscriber sub(dp);
+      dds_qos_t *qos = NULL;
+      dds::core::ByteSeq bs;
+      dds::core::StringSeq pList;
+
+      for (unsigned char c = 'a'; c <= 'd'; c++) bs.push_back(c);
+      pList.push_back("abcd");
+      pList.push_back("efgh");
+      pList.push_back("ijkl");
+      switch(kind)
+      {
+      case DDS_PARTICIPANT_QOS:
+      {
+        dds::domain::qos::DomainParticipantQos p_Qos = dds::domain::DomainParticipant::default_participant_qos()
+            << dds::core::policy::UserData(bs)
+            << dds::core::policy::EntityFactory::AutoEnable();
+        if (qp) qp->pQos = p_Qos;
+        qos = p_Qos.delegate().ddsc_qos();
+        break;
+      }
+      case DDS_PUBLISHER_QOS:
+      {
+          dds::pub::qos::PublisherQos pub_Qos = dp.default_publisher_qos()
+              << dds::core::policy::GroupData(bs)
+              << dds::core::policy::Partition(pList)
+              << dds::core::policy::Presentation::InstanceAccessScope(false, false)
+              << dds::core::policy::EntityFactory::AutoEnable();
+          if (qp) qp->pubQos = pub_Qos;
+          qos = pub_Qos.delegate().ddsc_qos();
+          break;
+      }
+      case DDS_SUBSCRIBER_QOS:
+      {
+          dds::sub::qos::SubscriberQos sub_Qos = dp.default_subscriber_qos()
+              << dds::core::policy::GroupData(bs)
+              << dds::core::policy::Partition(pList)
+              << dds::core::policy::Presentation::InstanceAccessScope(false, false)
+              << dds::core::policy::EntityFactory::AutoEnable();
+          if (qp) qp->subQos = sub_Qos;
+          qos = sub_Qos.delegate().ddsc_qos();
+          break;
+      }
+      case DDS_TOPIC_QOS:
+      {
+          dds::topic::qos::TopicQos t_Qos = dp.default_topic_qos()
+              << dds::core::policy::TopicData(bs)
+              << dds::core::policy::Durability::Volatile()
+              << dds::core::policy::Deadline(dds::core::Duration(1,0))
+              << dds::core::policy::LatencyBudget(dds::core::Duration(1,0))
+              << dds::core::policy::Ownership::Exclusive()
+              << dds::core::policy::Liveliness::Automatic(dds::core::Duration::infinite())
+              << dds::core::policy::Reliability::Reliable(dds::core::Duration(1, 0))
+              << dds::core::policy::TransportPriority(1000)
+              << dds::core::policy::Lifespan(dds::core::Duration(1, 0))
+              << dds::core::policy::DestinationOrder::SourceTimestamp()
+              << dds::core::policy::History::KeepLast(1)
+              << dds::core::policy::ResourceLimits(1, 1, 1)
+#ifdef OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
+              << dds::core::policy::DataRepresentation({
+                  dds::core::policy::DataRepresentationId::XCDR1,
+                  dds::core::policy::DataRepresentationId::XCDR2,
+                  dds::core::policy::DataRepresentationId::XML
+                  })
+#endif
+              << dds::core::policy::DurabilityService(dds::core::Duration(1, 0), dds::core::policy::HistoryKind::KEEP_ALL, -1, 1, 1, 1);
+          if (qp) qp->tQos = t_Qos;
+          qos = t_Qos.delegate().ddsc_qos();
+          break;
+      }
+      case DDS_READER_QOS:
+      {
+          dds::sub::qos::DataReaderQos r_Qos = sub.default_datareader_qos()
+              << dds::core::policy::UserData(bs)
+              << dds::core::policy::Durability::Volatile()
+              << dds::core::policy::Deadline(dds::core::Duration(1,0))
+              << dds::core::policy::LatencyBudget(dds::core::Duration(1,0))
+              << dds::core::policy::Ownership::Exclusive()
+              << dds::core::policy::Liveliness::Automatic(dds::core::Duration::infinite())
+              << dds::core::policy::Reliability::Reliable(dds::core::Duration(1, 0))
+              << dds::core::policy::DestinationOrder::SourceTimestamp()
+              << dds::core::policy::History::KeepLast(1)
+              << dds::core::policy::ResourceLimits(1, 1, 1)
+              << dds::core::policy::TimeBasedFilter(dds::core::Duration(1, 0))
+#ifdef OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
+              << dds::core::policy::DataRepresentation({
+                  dds::core::policy::DataRepresentationId::XCDR1,
+                  dds::core::policy::DataRepresentationId::XCDR2,
+                  dds::core::policy::DataRepresentationId::XML
+                  })
+#endif
+              << dds::core::policy::ReaderDataLifecycle(dds::core::Duration(1,0), dds::core::Duration(1,0));
+          if (qp) qp->rQos = r_Qos;
+          qos = r_Qos.delegate().ddsc_qos();
+          break;
+      }
+      case DDS_WRITER_QOS:
+      {
+          dds::pub::qos::DataWriterQos w_Qos = pub.default_datawriter_qos()
+              << dds::core::policy::UserData(bs)
+              << dds::core::policy::Durability::Volatile()
+              << dds::core::policy::Deadline(dds::core::Duration(1,0))
+              << dds::core::policy::LatencyBudget(dds::core::Duration(1,0))
+              << dds::core::policy::Ownership::Exclusive()
+              << dds::core::policy::OwnershipStrength(100)
+              << dds::core::policy::Liveliness::Automatic(dds::core::Duration::infinite())
+              << dds::core::policy::Reliability::Reliable(dds::core::Duration(1, 0))
+              << dds::core::policy::DestinationOrder::SourceTimestamp()
+              << dds::core::policy::History::KeepLast(1)
+              << dds::core::policy::ResourceLimits(1, 1, 1)
+#ifdef OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
+              << dds::core::policy::DataRepresentation({
+                  dds::core::policy::DataRepresentationId::XCDR1,
+                  dds::core::policy::DataRepresentationId::XCDR2,
+                  dds::core::policy::DataRepresentationId::XML
+                  })
+#endif
+              << dds::core::policy::WriterDataLifecycle::AutoDisposeUnregisteredInstances();
+          if (qp) qp->wQos = w_Qos;
+          qos = w_Qos.delegate().ddsc_qos();
+          break;
+      }
+      default:
+          assert(0);
+          break;
+      }
+
+      return qos;
+    }
+
 
     void doTest(dds_qos_kind_t kind)
     {
-        dds::domain::DomainParticipant dp(org::eclipse::cyclonedds::domain::default_id());
-        dds::pub::Publisher pub(dp);
-        dds::sub::Subscriber sub(dp);
-        dds_qos_t *qos = NULL;
-        dds::core::ByteSeq bs;
-        dds::core::StringSeq pList;
-        dds_return_t result;
-        sysdef_qos_conf_t dur_conf = {sec,sec,sec,sec,sec,sec,sec,sec,sec};
         char *full_configuration = NULL;
         uint64_t validate_mask = 0;
+        sysdef_qos_conf_t dur_conf = {sec,sec,sec,sec,sec,sec,sec,sec,sec};
 
-        for (unsigned char c = 'a'; c <= 'd'; c++) bs.push_back(c);
-        pList.push_back("abcd");
-        pList.push_back("efgh");
-        pList.push_back("ijkl");
-        switch(kind)
-        {
-        case DDS_PARTICIPANT_QOS:
-            pQos = dds::domain::DomainParticipant::default_participant_qos()
-                << dds::core::policy::UserData(bs)
-                << dds::core::policy::EntityFactory::AutoEnable();
-            qos = pQos.delegate().ddsc_qos();
-            break;
-        case DDS_PUBLISHER_QOS:
-            pubQos = dp.default_publisher_qos()
-                << dds::core::policy::GroupData(bs)
-                << dds::core::policy::Partition(pList)
-                << dds::core::policy::Presentation::InstanceAccessScope(false, false)
-                << dds::core::policy::EntityFactory::AutoEnable();
-            qos = pubQos.delegate().ddsc_qos();
-            break;
-        case DDS_SUBSCRIBER_QOS:
-            subQos = dp.default_subscriber_qos()
-                << dds::core::policy::GroupData(bs)
-                << dds::core::policy::Partition(pList)
-                << dds::core::policy::Presentation::InstanceAccessScope(false, false)
-                << dds::core::policy::EntityFactory::AutoEnable();
-            qos = subQos.delegate().ddsc_qos();
-            break;
-        case DDS_TOPIC_QOS:
-            tQos = dp.default_topic_qos()
-                << dds::core::policy::TopicData(bs)
-                << dds::core::policy::Durability::Volatile()
-                << dds::core::policy::Deadline(dds::core::Duration(1,0))
-                << dds::core::policy::LatencyBudget(dds::core::Duration(1,0))
-                << dds::core::policy::Ownership::Exclusive()
-                << dds::core::policy::Liveliness::Automatic(dds::core::Duration::infinite())
-                << dds::core::policy::Reliability::Reliable(dds::core::Duration(1, 0))
-                << dds::core::policy::TransportPriority(1000)
-                << dds::core::policy::Lifespan(dds::core::Duration(1, 0))
-                << dds::core::policy::DestinationOrder::SourceTimestamp()
-                << dds::core::policy::History::KeepLast(1)
-                << dds::core::policy::ResourceLimits(1, 1, 1)
-                << dds::core::policy::DurabilityService(dds::core::Duration(1, 0), dds::core::policy::HistoryKind::KEEP_ALL, -1, 1, 1, 1);
-            qos = tQos.delegate().ddsc_qos();
-            break;
-        case DDS_READER_QOS:
-            rQos = sub.default_datareader_qos()
-                << dds::core::policy::UserData(bs)
-                << dds::core::policy::Durability::Volatile()
-                << dds::core::policy::Deadline(dds::core::Duration(1,0))
-                << dds::core::policy::LatencyBudget(dds::core::Duration(1,0))
-                << dds::core::policy::Ownership::Exclusive()
-                << dds::core::policy::Liveliness::Automatic(dds::core::Duration::infinite())
-                << dds::core::policy::Reliability::Reliable(dds::core::Duration(1, 0))
-                << dds::core::policy::DestinationOrder::SourceTimestamp()
-                << dds::core::policy::History::KeepLast(1)
-                << dds::core::policy::ResourceLimits(1, 1, 1)
-                << dds::core::policy::TimeBasedFilter(dds::core::Duration(1, 0))
-                << dds::core::policy::ReaderDataLifecycle(dds::core::Duration(1,0), dds::core::Duration(1,0));
-            qos = rQos.delegate().ddsc_qos();
-            break;
-        case DDS_WRITER_QOS:
-            wQos = pub.default_datawriter_qos()
-                << dds::core::policy::UserData(bs)
-                << dds::core::policy::Durability::Volatile()
-                << dds::core::policy::Deadline(dds::core::Duration(1,0))
-                << dds::core::policy::LatencyBudget(dds::core::Duration(1,0))
-                << dds::core::policy::Ownership::Exclusive()
-                << dds::core::policy::OwnershipStrength(100)
-                << dds::core::policy::Liveliness::Automatic(dds::core::Duration::infinite())
-                << dds::core::policy::Reliability::Reliable(dds::core::Duration(1, 0))
-                << dds::core::policy::DestinationOrder::SourceTimestamp()
-                << dds::core::policy::History::KeepLast(1)
-                << dds::core::policy::ResourceLimits(1, 1, 1)
-                << dds::core::policy::WriterDataLifecycle::AutoDisposeUnregisteredInstances();
-            qos = wQos.delegate().ddsc_qos();
-            break;
-        default:
-            assert(0);
-            break;
-        }
-        result = get_single_configuration(qos, &dur_conf, kind, &full_configuration, &validate_mask);
+        dds_qos_t *qos = get_gen_qos(kind, this);
+        dds_return_t result = get_single_configuration(qos, &dur_conf, kind, NULL, &full_configuration, &validate_mask);
         ASSERT_TRUE(result >= 0);
-        dds::core::QosProvider qp(full_configuration);
+        dds::core::QosProvider qp(full_configuration, "lib1::pro00");
         switch(kind)
         {
         case DDS_PARTICIPANT_QOS:
         {
-            dds::domain::qos::DomainParticipantQos qpQos = qp.participant_qos("lib1::pro00");
-            ASSERT_TRUE(pQos == qpQos);
+            dds::domain::qos::DomainParticipantQos qpQos1 = qp.participant_qos("");
+            dds::domain::qos::DomainParticipantQos qpQos2 = qp.participant_qos();
+            ASSERT_TRUE(pQos == qpQos1);
+            ASSERT_TRUE(pQos == qpQos2);
             break;
         }
         case DDS_PUBLISHER_QOS:
         {
-            dds::pub::qos::PublisherQos qpQos = qp.publisher_qos("lib1::pro00");
-            ASSERT_TRUE(pubQos == qpQos);
+            dds::pub::qos::PublisherQos qpQos1 = qp.publisher_qos("");
+            dds::pub::qos::PublisherQos qpQos2 = qp.publisher_qos();
+            ASSERT_TRUE(pubQos == qpQos1);
+            ASSERT_TRUE(pubQos == qpQos2);
             break;
         }
         case DDS_SUBSCRIBER_QOS:
         {
-            dds::sub::qos::SubscriberQos qpQos = qp.subscriber_qos("lib1::pro00");
-            ASSERT_TRUE(subQos == qpQos);
+            dds::sub::qos::SubscriberQos qpQos1 = qp.subscriber_qos("");
+            dds::sub::qos::SubscriberQos qpQos2 = qp.subscriber_qos();
+            ASSERT_TRUE(subQos == qpQos1);
+            ASSERT_TRUE(subQos == qpQos2);
             break;
         }
         case DDS_TOPIC_QOS:
         {
-            dds::topic::qos::TopicQos qpQos = qp.topic_qos("lib1::pro00");
-            ASSERT_TRUE(tQos == qpQos);
+            dds::topic::qos::TopicQos qpQos1 = qp.topic_qos("");
+            dds::topic::qos::TopicQos qpQos2 = qp.topic_qos();
+            ASSERT_TRUE(tQos == qpQos1);
+            ASSERT_TRUE(tQos == qpQos2);
             break;
         }
         case DDS_READER_QOS:
         {
-            dds::sub::qos::DataReaderQos qpQos = qp.datareader_qos("lib1::pro00");
-            ASSERT_TRUE(rQos == qpQos);
+            dds::sub::qos::DataReaderQos qpQos1 = qp.datareader_qos("");
+            dds::sub::qos::DataReaderQos qpQos2 = qp.datareader_qos();
+            ASSERT_TRUE(rQos == qpQos1);
+            ASSERT_TRUE(rQos == qpQos2);
             break;
         }
         case DDS_WRITER_QOS:
         {
-            dds::pub::qos::DataWriterQos qpQos = qp.datawriter_qos("lib1::pro00");
-            ASSERT_TRUE(wQos == qpQos);
+            dds::pub::qos::DataWriterQos qpQos1 = qp.datawriter_qos("");
+            dds::pub::qos::DataWriterQos qpQos2 = qp.datawriter_qos();
+            ASSERT_TRUE(wQos == qpQos1);
+            ASSERT_TRUE(wQos == qpQos2);
             break;
         }
         }
@@ -990,3 +1129,81 @@ TEST_F(QosProvider, topicQos)
     this->doTest(DDS_TOPIC_QOS);
 }
 
+TEST_F(QosProvider, invalid_scope)
+{
+  (void) this;
+  char *full_configuration = NULL;
+  uint64_t validate_mask = 0;
+
+  QosProvider::sysdef_qos_conf_t dur_conf = {
+#define sec QosProvider::sec
+    sec,sec,sec,sec,sec,sec,sec,sec,sec
+#undef sec
+  };
+
+  dds_qos_kind_t kind = DDS_PARTICIPANT_QOS;
+  dds_qos_t *qos = QosProvider::get_gen_qos(kind, NULL);
+  dds_return_t result = QosProvider::get_single_configuration(qos, &dur_conf, kind, NULL, &full_configuration, &validate_mask);
+  ASSERT_TRUE(result >= 0);
+  std::vector<std::string> invalid_scope = {
+    "", "::", "::::", "*", "*::", "**", "::*::", "::::::",
+    "lib1::", "lib1::*", "lib1::*::", "lib1*::*",
+    "lib1::pro01", "lib1::pro00::*",
+    "::pro00",
+  };
+  for (auto it = invalid_scope.begin(); it != invalid_scope.end(); it++)
+  {
+    result = DDS_RETCODE_OK;
+    try {
+      dds::core::QosProvider qp(full_configuration, *it);
+    } catch (const dds::core::Exception &) {
+      result = DDS_RETCODE_ERROR;
+    }
+    ASSERT_EQ(result, DDS_RETCODE_ERROR);
+  }
+
+  dds_delete_qos(qos);
+  ddsrt_free(full_configuration);
+}
+
+TEST_F(QosProvider, invalid_access_scope)
+{
+  char *full_configuration = NULL;
+  uint64_t validate_mask = 0;
+
+  QosProvider::sysdef_qos_conf_t dur_conf = {
+#define sec QosProvider::sec
+    sec,sec,sec,sec,sec,sec,sec,sec,sec
+#undef sec
+  };
+
+  dds_qos_kind_t kind = DDS_PARTICIPANT_QOS;
+  dds_qos_t *qos = QosProvider::get_gen_qos(kind, this);
+  dds_return_t result = QosProvider::get_single_configuration(qos, &dur_conf, kind, "pp00", &full_configuration, &validate_mask);
+  ASSERT_TRUE(result >= 0);
+  dds::core::QosProvider qp(full_configuration, "lib1::pro00");
+  std::vector<std::string> invalid_scope = {
+    "::", "::::", "*", "*::", "**", "::*::", "::::::",
+    "lib1::", "lib1::*", "lib1::*::", "lib1*::*",
+    "lib1::pro01", "lib1::pro00::*",
+    "::pro00", "pro00::", "pro00", "pro01",
+    "::pp00"
+  };
+  for (auto it = invalid_scope.begin(); it != invalid_scope.end(); it++)
+  {
+    result = DDS_RETCODE_OK;
+    try{
+      (void) qp.participant_qos(*it);
+    } catch (const dds::core::Exception &) {
+      result = DDS_RETCODE_ERROR;
+    }
+    ASSERT_EQ(result, DDS_RETCODE_ERROR);
+  }
+
+  /* validate one success case that was not handled previously */
+  dds::domain::qos::DomainParticipantQos pQos = qp.participant_qos("pp00");
+  ASSERT_TRUE (this->pQos == pQos);
+
+  dds_delete_qos(qos);
+  ddsrt_free(full_configuration);
+}

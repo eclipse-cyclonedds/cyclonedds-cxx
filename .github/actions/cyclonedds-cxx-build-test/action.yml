@@ -1,0 +1,146 @@
+#
+# Copyright(c) 2021 to 2026 ZettaScale Technology and others
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License v. 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0, or the Eclipse Distribution License
+# v. 1.0 which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+#
+
+#
+# Basic build and test instructions shared by the workflows. The build is
+# configured through environment variables set by the calling job:
+#
+#   JOB_NAME         unique name, used for the names of artifacts (required)
+#   BUILD_TYPE       CMake build type (required)
+#   CC, CXX          compilers
+#   GENERATOR, PLATFORM, TOOLSET
+#                    CMake generator, and its platform and toolset
+#   SCAN_BUILD       command to prefix the build of the C++ binding with
+#   SANITIZER, ANALYZER, TOPIC_DISCOVERY, ICEORYX, LEGACY
+#                    build options, see the defaults in the "Build" steps
+#
+name: Build and test
+description: Build Cyclone DDS C++ with its dependencies and run the tests
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        # Asan in older versions of llvm is incompatible with high-entropy ASLR
+        # in the much newer kernels that GitHub runners are using, leading to
+        # random crashes: https://reviews.llvm.org/D148280
+        sudo sysctl vm.mmap_rnd_bits=28
+        echo "BUILD_TOOL_OPTIONS=-j 4" >> "$GITHUB_ENV"
+        sudo apt-get update
+        sudo apt-get install -y clang clang-tools clang-tidy libboost-dev
+
+    - name: Set up macOS
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate off
+        echo "BUILD_TOOL_OPTIONS=-j 4" >> "$GITHUB_ENV"
+        brew install googletest
+
+    - name: Set up Windows
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        if [[ "${GENERATOR}" == "Visual Studio"* ]] ; then
+          echo "BUILD_TOOL_OPTIONS=-nologo -verbosity:minimal -maxcpucount:4 -p:CL_MPCount=4" >> "$GITHUB_ENV"
+        else
+          echo "BUILD_TOOL_OPTIONS=-j 4" >> "$GITHUB_ENV"
+        fi
+
+    # Google Test doesn't seem to be available in Chocolatey and
+    # "apt install googletest" doesn't seem to do the trick on Linux
+    - name: Install Google Test
+      if: runner.os != 'macOS'
+      shell: bash
+      run: |
+        set -e -x
+        git clone --depth 1 --branch release-1.12.1 https://github.com/google/googletest.git
+        mkdir googletest/build
+        cd googletest/build
+        cmake -DCMAKE_INSTALL_PREFIX=install \
+              -DBUILD_SHARED_LIBS=on \
+              ${GENERATOR:+-G "${GENERATOR}"} ${PLATFORM:+-A "${PLATFORM}"} ${TOOLSET:+-T "${TOOLSET}"} ..
+        cmake --build . --config ${BUILD_TYPE} --target install -- ${BUILD_TOOL_OPTIONS}
+
+    - name: Install Iceoryx
+      if: env.ICEORYX == 'on'
+      shell: bash
+      run: |
+        set -e -x
+        sudo apt-get install -y libacl1-dev libncurses5-dev pkg-config
+        git clone --depth 1 --branch release_2.0 https://github.com/eclipse-iceoryx/iceoryx.git
+        mkdir iceoryx/build
+        cd iceoryx/build
+        cmake -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+              -DCMAKE_INSTALL_PREFIX=install \
+              -DBUILD_SHARED_LIBS=on \
+              -DROUDI_ENVIRONMENT=on \
+              ../iceoryx_meta
+        cmake --build . --config ${BUILD_TYPE} --target install -- ${BUILD_TOOL_OPTIONS}
+
+    # Linking with OpenSSL causes tests to fail on Windows builds because of path issues,
+    # so we'll disable security/openssl, which is not relevant for c++ tests anyway
+    - name: Build Cyclone DDS
+      shell: bash
+      run: |
+        set -e -x
+        git clone --depth 1 --branch master https://github.com/eclipse-cyclonedds/cyclonedds.git
+        mkdir cyclonedds/build
+        cd cyclonedds/build
+        cmake -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+              -DCMAKE_INSTALL_PREFIX=install \
+              -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/iceoryx/build/install" \
+              -DSANITIZER=${SANITIZER:-none} \
+              -DENABLE_ICEORYX=${ICEORYX:-off} \
+              -DENABLE_TOPIC_DISCOVERY=${TOPIC_DISCOVERY:-on} \
+              -DENABLE_SSL=off \
+              -DENABLE_SECURITY=off \
+              ${GENERATOR:+-G "${GENERATOR}"} ${PLATFORM:+-A "${PLATFORM}"} ${TOOLSET:+-T "${TOOLSET}"} ..
+        cmake --build . --config ${BUILD_TYPE} --target install -- ${BUILD_TOOL_OPTIONS}
+
+    - name: Build Cyclone DDS C++
+      shell: bash
+      run: |
+        set -e -x
+        mkdir build
+        cd build
+        cmake -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+              -DCMAKE_INSTALL_PREFIX=install \
+              -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/cyclonedds/build/install;${GITHUB_WORKSPACE}/iceoryx/build/install;${GITHUB_WORKSPACE}/googletest/build/install" \
+              -DANALYZER=${ANALYZER:-off} \
+              -DSANITIZER=${SANITIZER:-none} \
+              -DENABLE_ICEORYX=${ICEORYX:-off} \
+              -DENABLE_LEGACY=${LEGACY:-off} \
+              -DBUILD_TESTING=on \
+              -DBUILD_EXAMPLES=on \
+              -DWERROR=on \
+              ${GENERATOR:+-G "${GENERATOR}"} ${PLATFORM:+-A "${PLATFORM}"} ${TOOLSET:+-T "${TOOLSET}"} ..
+        ${SCAN_BUILD} cmake --build . --config ${BUILD_TYPE} --target install -- ${BUILD_TOOL_OPTIONS}
+
+    - name: Test
+      shell: bash
+      run: |
+        set -e -x
+        cd build
+        ctest --output-on-failure -T test -C ${BUILD_TYPE}
+
+    - name: Store test results
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: test-results-${{ env.JOB_NAME }}
+        path: build/Testing/**/Test.xml
+        if-no-files-found: ignore
+        overwrite: true
