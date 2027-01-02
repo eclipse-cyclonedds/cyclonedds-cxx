@@ -82,9 +82,13 @@ public:
      * Parametric constructor for creating an instance-handle
      * from some other type. This function is intended for internal
      * usage.
+     *
+     * It is explicit because it accepts any type: otherwise everything is
+     * implicitly convertible to an instance handle, and streaming a type
+     * without its own operator << selects the one of the instance handle.
      */
     template <typename ARG0>
-    TInstanceHandle(const ARG0& arg0);
+    explicit TInstanceHandle(const ARG0& arg0);
     /** @endcond */
 
 public:

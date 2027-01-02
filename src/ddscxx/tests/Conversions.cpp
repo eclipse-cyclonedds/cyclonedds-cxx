@@ -10,6 +10,9 @@
 
 #include "Util.hpp"
 
+#include <string>
+#include <type_traits>
+
 #include <gtest/gtest.h>
 
 #include "dds/dds.hpp"
@@ -1239,4 +1242,26 @@ TEST_F(Conversions, reader_entity_implicit)
     ASSERT_THROW({
         dds::sub::DataReader<Space::Type2> tpc3 = e;
     }, dds::core::IllegalOperationError);
+}
+
+/*
+ * The instance handle has a constructor accepting any type. If that were to
+ * allow implicit conversions, printing any type without an operator << would
+ * select the one of the instance handle and fail to compile. GoogleTest hits
+ * this with GCC 11 and older, for anything it may have to print.
+ */
+TEST(InstanceHandleConversions, not_implicit_from_any_type)
+{
+    using dds::core::InstanceHandle;
+
+    EXPECT_FALSE((std::is_convertible<dds::pub::qos::PublisherQos, InstanceHandle>::value));
+    EXPECT_FALSE((std::is_convertible<std::string, InstanceHandle>::value));
+
+    EXPECT_TRUE((std::is_convertible<dds_instance_handle_t, InstanceHandle>::value));
+    EXPECT_TRUE((std::is_convertible<dds::core::null_type, InstanceHandle>::value));
+}
+
+TEST(InstanceHandleConversions, print_qos_with_googletest)
+{
+    EXPECT_FALSE(::testing::PrintToString(dds::pub::qos::PublisherQos()).empty());
 }
