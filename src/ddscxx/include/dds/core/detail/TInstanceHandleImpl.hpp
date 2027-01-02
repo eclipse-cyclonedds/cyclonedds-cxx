@@ -99,13 +99,14 @@ bool TInstanceHandle<DELEGATE>::is_nil() const
 {
     return this->delegate().is_nil();
 }
-}
-}
 
-inline std::ostream& operator << (std::ostream& os, const dds::core::TInstanceHandle<org::eclipse::cyclonedds::core::InstanceHandleDelegate>& h)
+// In the namespace of the instance handle, so argument-dependent lookup finds it
+inline std::ostream& operator << (std::ostream& os, const TInstanceHandle<org::eclipse::cyclonedds::core::InstanceHandleDelegate>& h)
 {
     os << h.delegate();
     return os;
+}
+}
 }
 
 // End of implementation

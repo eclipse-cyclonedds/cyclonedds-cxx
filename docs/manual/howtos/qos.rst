@@ -125,6 +125,16 @@ Or through the `policy` function, which is templated to indicate which QoSPolicy
 	dds::domain::qos::DomainParticipantQos dqos;
 	auto ud = dqos.policy<dds::core::policy::UserData>();
 
+QoSes and QoSPolicies can be written to an output stream, for example for logging:
+
+.. code:: C++
+
+	std::cout << dqos << std::endl;
+	std::cout << dqos.policy<dds::core::policy::EntityFactory>() << std::endl;
+
+The output is meant to be read by humans and its format may change between releases.
+The values of the properties for the private key and the password of DDS Security are not shown.
+
 For a detailed explanation of the different QoSPolicies and their effects on the behaviour of CycloneDDS, refer to the OMG DDS Spec v1.4 section 2.2.3.
 
 Default and Inherited QoSes

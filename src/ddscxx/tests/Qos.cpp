@@ -13,6 +13,9 @@
 #include "dds/ddsc/dds_psmx.h"  //to get DDS_MAX_PSMX_INSTANCES
 #include <gtest/gtest.h>
 
+#include <sstream>
+#include <string>
+
 using namespace dds::pub::qos;
 using namespace dds::sub::qos;
 using namespace dds::topic::qos;
@@ -703,4 +706,132 @@ TEST(Qos, policy_name)
     ASSERT_EQ(dds::core::policy::policy_name<WriterBatching>::name(),      "WriterBatching");
     ASSERT_EQ(dds::core::policy::policy_name<PSMXInstances>::name(),       "PSMXInstances");
     ASSERT_EQ(dds::core::policy::policy_name<IgnoreLocal>::name(),         "IgnoreLocal");
+}
+
+template <typename T>
+static std::string print(const T& value)
+{
+    std::ostringstream os;
+    os << value;
+    return os.str();
+}
+
+TEST(QosPrint, policies)
+{
+    using dds::core::Duration;
+    using dds::core::LENGTH_UNLIMITED;
+    const dds::core::ByteSeq bytes = {0x00, 0x1f, 0xa0};
+
+    EXPECT_EQ(print(UserData(bytes)), "UserData{value: [0x00, 0x1f, 0xa0]}");
+    EXPECT_EQ(print(UserData()), "UserData{value: []}");
+    EXPECT_EQ(print(TopicData(bytes)), "TopicData{value: [0x00, 0x1f, 0xa0]}");
+    EXPECT_EQ(print(GroupData(bytes)), "GroupData{value: [0x00, 0x1f, 0xa0]}");
+    EXPECT_EQ(print(EntityFactory(false)), "EntityFactory{autoenable_created_entities: false}");
+    EXPECT_EQ(print(EntityName("a \"b\" \\")), "EntityName{name: \"a \\\"b\\\" \\\\\"}");
+    EXPECT_EQ(print(TransportPriority(3)), "TransportPriority{value: 3}");
+    EXPECT_EQ(print(Lifespan(Duration(1, 5))), "Lifespan{duration: 1.000000005s}");
+    EXPECT_EQ(print(Deadline(Duration::infinite())), "Deadline{period: INFINITE}");
+    EXPECT_EQ(print(LatencyBudget(Duration(0, 0))), "LatencyBudget{duration: 0.000000000s}");
+    EXPECT_EQ(print(TimeBasedFilter(Duration(2, 0))), "TimeBasedFilter{minimum_separation: 2.000000000s}");
+    EXPECT_EQ(print(Partition(dds::core::StringSeq{"a", "b"})), "Partition{name: [\"a\", \"b\"]}");
+    EXPECT_EQ(print(Ownership(OwnershipKind::SHARED)), "Ownership{kind: SHARED}");
+#ifdef  OMG_DDS_OWNERSHIP_SUPPORT
+    EXPECT_EQ(print(OwnershipStrength(7)), "OwnershipStrength{value: 7}");
+#endif  // OMG_DDS_OWNERSHIP_SUPPORT
+    EXPECT_EQ(print(WriterDataLifecycle(true)), "WriterDataLifecycle{autodispose_unregistered_instances: true}");
+    EXPECT_EQ(print(WriterBatching(true)), "WriterBatching{batch_updates: true}");
+    EXPECT_EQ(print(ReaderDataLifecycle(Duration(1, 0), Duration::infinite())),
+              "ReaderDataLifecycle{autopurge_nowriter_samples_delay: 1.000000000s, autopurge_disposed_samples_delay: INFINITE}");
+    EXPECT_EQ(print(Durability(DurabilityKind::TRANSIENT_LOCAL)), "Durability{kind: TRANSIENT_LOCAL}");
+    EXPECT_EQ(print(Presentation(PresentationAccessScopeKind::TOPIC, true, false)),
+              "Presentation{access_scope: TOPIC, coherent_access: true, ordered_access: false}");
+    EXPECT_EQ(print(Reliability(ReliabilityKind::RELIABLE, Duration(0, 100000000))),
+              "Reliability{kind: RELIABLE, max_blocking_time: 0.100000000s}");
+    EXPECT_EQ(print(DestinationOrder(DestinationOrderKind::BY_SOURCE_TIMESTAMP)), "DestinationOrder{kind: BY_SOURCE_TIMESTAMP}");
+    EXPECT_EQ(print(History(HistoryKind::KEEP_LAST, 4)), "History{kind: KEEP_LAST, depth: 4}");
+    EXPECT_EQ(print(ResourceLimits(8, LENGTH_UNLIMITED, 2)),
+              "ResourceLimits{max_samples: 8, max_instances: LENGTH_UNLIMITED, max_samples_per_instance: 2}");
+    EXPECT_EQ(print(Liveliness(LivelinessKind::MANUAL_BY_TOPIC, Duration(3, 0))),
+              "Liveliness{kind: MANUAL_BY_TOPIC, lease_duration: 3.000000000s}");
+#ifdef  OMG_DDS_PERSISTENCE_SUPPORT
+    EXPECT_EQ(print(DurabilityService(Duration(1, 0), HistoryKind::KEEP_ALL, 1, 2, 3, LENGTH_UNLIMITED)),
+              "DurabilityService{service_cleanup_delay: 1.000000000s, history_kind: KEEP_ALL, history_depth: 1, "
+              "max_samples: 2, max_instances: 3, max_samples_per_instance: LENGTH_UNLIMITED}");
+#endif  // OMG_DDS_PERSISTENCE_SUPPORT
+#ifdef OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
+    EXPECT_EQ(print(DataRepresentation(DataRepresentationIdSeq{DataRepresentationId::XCDR1, DataRepresentationId::XCDR2})),
+              "DataRepresentation{value: [XCDR1, XCDR2]}");
+    EXPECT_EQ(print(TypeConsistencyEnforcement(TypeConsistencyKind::ALLOW_TYPE_COERCION, true, false, true, false, true)),
+              "TypeConsistencyEnforcement{kind: ALLOW_TYPE_COERCION, ignore_sequence_bounds: true, ignore_string_bounds: false, "
+              "ignore_member_names: true, prevent_type_widening: false, force_type_validation: true}");
+#endif //  OMG_DDS_EXTENSIBLE_AND_DYNAMIC_TOPIC_TYPE_SUPPORT
+    EXPECT_EQ(print(PSMXInstances(dds::core::StringSeq{"cdds"})), "PSMXInstances{instances: [\"cdds\"]}");
+    EXPECT_EQ(print(IgnoreLocal(IgnoreLocalKind::PROCESS)), "IgnoreLocal{kind: PROCESS}");
+}
+
+TEST(QosPrint, properties_hide_secrets)
+{
+    Property property;
+    property.set(Property::Entry("dds.sec.auth.private_key", "data:,secret"));
+    property.set(Property::Entry("dds.sec.auth.password", "secret"));
+    property.set(Property::Entry("key", "value"));
+
+    EXPECT_EQ(print(property),
+              "Property{\"dds.sec.auth.password\": <hidden>, \"dds.sec.auth.private_key\": <hidden>, \"key\": \"value\"}");
+}
+
+TEST(QosPrint, properties_hide_secrets_with_embedded_nul)
+{
+    /* The C API reads this name as "dds.sec.auth.password". */
+    const std::string name = std::string("dds.sec.auth.password") + '\0' + "x";
+    Property property;
+    property.set(Property::Entry(name, "secret"));
+
+    EXPECT_EQ(print(property), "Property{\"dds.sec.auth.password\\x00x\": <hidden>}");
+}
+
+TEST(QosPrint, strings_escape_control_characters)
+{
+    EXPECT_EQ(print(EntityName("a\nb\rc\td")), "EntityName{name: \"a\\nb\\rc\\td\"}");
+    EXPECT_EQ(print(EntityName("\x1b[31m\x7f")), "EntityName{name: \"\\x1b[31m\\x7f\"}");
+    EXPECT_EQ(print(EntityName("\"\\")), "EntityName{name: \"\\\"\\\\\"}");
+    /* U+0080, U+0085, U+009B, U+009F, U+2028 and U+2029 */
+    EXPECT_EQ(print(EntityName("\xc2\x80\xc2\x85\xc2\x9b\xc2\x9f")), "EntityName{name: \"\\u0080\\u0085\\u009b\\u009f\"}");
+    EXPECT_EQ(print(EntityName("a\xe2\x80\xa8" "b\xe2\x80\xa9" "c")), "EntityName{name: \"a\\u2028b\\u2029c\"}");
+}
+
+TEST(QosPrint, strings_keep_other_utf8)
+{
+    /* The characters next to the escaped ones (U+00A0, U+2027, U+202A), text
+     * of two to four bytes per character, and incomplete sequences. */
+    for (const std::string str : {"\xc2\xa0", "\xe2\x80\xa7", "\xe2\x80\xaa",
+                                  "M\xc3\xbcller", "\xe6\x97\xa5\xe6\x9c\xac", "\xf0\x9f\x98\x80",
+                                  "\xc2", "\xe2", "\xe2\x80"}) {
+        EXPECT_EQ(print(EntityName(str)), "EntityName{name: \"" + str + "\"}");
+    }
+}
+
+TEST(QosPrint, entity_qos)
+{
+    PublisherQos pub;
+    pub << Partition("p");
+    const std::string str = print(pub);
+    EXPECT_EQ(str.find("PublisherQos{Presentation{access_scope: INSTANCE, coherent_access: false, ordered_access: false}, "
+                       "Partition{name: [\"p\"]}, GroupData{value: []}, EntityFactory{autoenable_created_entities: true}, present: 0x"), 0u) << str;
+
+    EXPECT_EQ(print(DomainParticipantQos()).find("DomainParticipantQos{UserData{"), 0u);
+    EXPECT_EQ(print(TopicQos()).find("TopicQos{TopicData{"), 0u);
+    EXPECT_EQ(print(SubscriberQos()).find("SubscriberQos{Presentation{"), 0u);
+    EXPECT_EQ(print(DataReaderQos()).find("DataReaderQos{UserData{"), 0u);
+    EXPECT_EQ(print(DataWriterQos()).find("DataWriterQos{UserData{"), 0u);
+
+    EXPECT_EQ(::testing::PrintToString(pub), str);
+}
+
+TEST(QosPrint, independent_of_stream_format)
+{
+    const History history(HistoryKind::KEEP_LAST, 20);
+    std::ostringstream os;
+    os << std::hex << std::showbase << history << " " << 16;
+    EXPECT_EQ(os.str(), "History{kind: KEEP_LAST, depth: 20} 0x10");
 }

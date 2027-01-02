@@ -58,11 +58,23 @@ private:
     dds_instance_handle_t handle_;
 };
 
+namespace org
+{
+namespace eclipse
+{
+namespace cyclonedds
+{
+namespace core
+{
 inline std::ostream&
-operator << (std::ostream& os,
-             const org::eclipse::cyclonedds::core::InstanceHandleDelegate& h)
+operator << (std::ostream& os, const InstanceHandleDelegate& h)
 {
     os << h.handle();
     return os;
 }
+}
+}
+}
+}
+
 #endif /* CYCLONEDDS_CORE_INSTANCE_HANDLE_HPP_ */
