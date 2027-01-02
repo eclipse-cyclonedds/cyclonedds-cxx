@@ -12,7 +12,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(atc LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+# Follow the standard Cyclone DDS C++ is built with when built as part of it.
+if(DEFINED cyclonedds_cpp_std_to_use)
+  set(CMAKE_CXX_STANDARD ${cyclonedds_cpp_std_to_use})
+else()
+  set(CMAKE_CXX_STANDARD 17)
+endif()
 
 if(NOT TARGET CycloneDDS-CXX::ddscxx)
   find_package(CycloneDDS-CXX REQUIRED)
@@ -28,13 +33,10 @@ target_link_libraries(pubATC CycloneDDS-CXX::ddscxx ATCDataModel)
 target_link_libraries(subATC CycloneDDS-CXX::ddscxx ATCDataModel)
 
 # Disable the static analyzer in GCC to avoid crashing the GNU C++ compiler
-# on Azure Pipelines
-if(DEFINED ENV{SYSTEM_TEAMFOUNDATIONSERVERURI})
+# on GitHub Actions
+if(DEFINED ENV{GITHUB_ACTIONS})
   if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND ANALYZER STREQUAL "on")
     target_compile_options(pubATC PRIVATE -fno-analyzer)
     target_compile_options(subATC PRIVATE -fno-analyzer)
   endif()
 endif()
-
-set_property(TARGET pubATC PROPERTY CXX_STANDARD ${cyclonedds_cpp_std_to_use})
-set_property(TARGET subATC PROPERTY CXX_STANDARD ${cyclonedds_cpp_std_to_use})

@@ -13,20 +13,16 @@ module ATCDataModule
 {
   struct Position
   {
-    short x; // latitude 
-    short y; // longitude 
+    short x; // latitude
+    short y; // longitude
     short z; // altitude
   };
 
-   struct Flight
-   {
-      /** Flight Call ID */
-      long ID; //@Key
-
-      Position pos;
-      // float Speed; 
-      /**  Current Region we are flying into*/
-      string CurrentRegion; 
-   };
-   #pragma keylist Flight ID
+  struct Flight
+  {
+    long ID;              // flight call ID
+    Position pos;         // current position
+    string CurrentRegion; // region the flight is in
+  };
+  #pragma keylist Flight ID
 };

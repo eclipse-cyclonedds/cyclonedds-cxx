@@ -9,61 +9,53 @@
 
    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 
-ATC
-==========
+Air Traffic Control
+===================
 
 Description
 ***********
 
-This example mimics, in its most simplistic form, an Air Traffic Controller System , made of two subsystems:
-
-A **Radar System** that, detects and publishes Flights in different region in Europe, within a dedicated Global data space, 
-and an Air **Flight Visualiser system** that can build *different views* of that space, either Per country, Per Region or Per the Entire continent.
+The Air Traffic Control (ATC) example shows how partitions divide a DDS domain into smaller logical groups, and how
+wildcards in a partition name give different views on the same data.
 
 Design
 ******
 
-The Radar system is modelled by the Publishing program ( **pubATC** ). This program
+It consists of 2 units:
 
-- Get involved in the European Global Data Space DDS domain (domainId=0),
-- Creates 6 DDS partitions that corresponds to the 6 regions shown on the Map (see Fig below), then it
-- Publishes 5 Flights with different Call signs (CIDs) as well as their respective positions .
+- pubATC: a radar system that detects flights in several regions of Europe
+- subATC: a flight visualiser that shows the flights in a region, a country or the entire continent
 
-The European Global Data Space is organized hierarchically following this pattern: `/<Continent>/<Country>/<Region>`.
+Scenario
+********
 
-The Air Flight Visualizer is modelled by the Subscribing program (**subATC**).
-This program allows you to Subscribe to a specific region, for example, to the region `/Europe/Sweden/Norrland` or
-at the scale of the country (`/Europe/Italy/*`) or the scale of the entire continent (`/*`), Regular expressions can be used to specify the scopes .
+Each region is a partition, named after the pattern ``/<Continent>/<Country>/<Region>``:
 
-The subATC program will create one subscriber to get all the data corresponding to the view you are building using the DDS concept of Partition.
+- ``/Europe/Sweden/Gotaland``
+- ``/Europe/Sweden/Norrland``
+- ``/Europe/Italy/Sardegna``
+- ``/Europe/Italy/Lombardia``
+- ``/Europe/Italy/Sicilia``
+- ``/Europe/Netherlands/Zeeland``
+- ``/Europe/Netherlands/Drenthe``
 
-The subATC program takes at most one argument. This argument specifies the absolute name of the region i.e `/<Continent>/<Country>/<Region>`.
+The partition is a QoS setting of the publisher, so **pubATC** creates one publisher and one writer per region. It waits
+for a subscriber, and then publishes 5 flights in each region, all on the same topic.
 
-Both programs use the default DDS QoS but the PartitionQoS.
+**subATC** creates a single subscriber. Its partition is the optional command line argument, which may contain the
+wildcards ``*`` (any number of characters, including ``/``) and ``?`` (a single character). The default is ``*``, which
+matches all regions. It stops when the publisher is gone, or when nothing happens for 60 seconds.
 
-The example helps you understand the concept of partition in DDS and how it can be used to creates different 
-views on the data or split the dds domain in smaller logical groups.
+Besides the partition, both programs use reliable, transient-local communication, so that a subscriber also receives the
+flights that were detected before it was started.
 
+Running the example
+*******************
 
-Running the examples
-********************
+It is recommended that you run pubATC and one or more instances of subATC in separate terminals to avoid mixing the
+output. Quote the argument of subATC, because the shell may expand the wildcards otherwise.
 
-It is recommended to run one Publishing program (pubATC) and several Subscribing programs in different terminals .
-
-**Scenario1** : Subscribing to all the flights to have a global view on all the flights
-
-`./pubATC`
-
-`./subATC "*"`
-
-**Scenario2**  : Gross grain Subscription, subscribe to an entire country view
-
-`./pubATC`
-
-`./subATC /Europe/Netherlands/*`
-
-**Scenario3**  : Fine grain Subscription, subscribe to a give region
-
-`./pubATC`
-
-`./subATC /Europe/Netherlands/Zeeland`
+- Show all flights: ``./subATC "*"``
+- Show the flights in a country: ``./subATC "/Europe/Netherlands/*"``
+- Show the flights in a single region: ``./subATC "/Europe/Netherlands/Zeeland"``
+- Start the radar system: ``./pubATC``
